@@ -246,22 +246,20 @@ test('notifications: turned on once, they show and open the room', async ({ cont
     }),
   )
   await cdp.send('ServiceWorker.enable')
-  await cdp.send('ServiceWorker.deliverPushMessage', {
-    origin: new URL(page.url()).origin,
-    registrationId: await registrationId,
-    data: JSON.stringify({ title: 'Rafi in 4821', body: 'Hello', url: '/r/4821', tag: 'room-4821' }),
-  })
-  await expect
-    .poll(() =>
-      page.evaluate(async () =>
-        (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [
-          n.title,
-          n.body,
-          n.data,
-        ]),
-      ),
+  const id = await registrationId
+  // A push sent while the worker is still starting is dropped, so send it until it lands. The tag keeps it to one.
+  await expect(async () => {
+    await cdp.send('ServiceWorker.deliverPushMessage', {
+      origin: new URL(page.url()).origin,
+      registrationId: id,
+      data: JSON.stringify({ title: 'Rafi in 4821', body: 'Hello', url: '/r/4821', tag: 'room-4821' }),
+    })
+    await page.waitForTimeout(300)
+    const notices = await page.evaluate(async () =>
+      (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [n.title, n.body, n.data]),
     )
-    .toEqual([['Rafi in 4821', 'Hello', '/r/4821']])
+    expect(notices).toEqual([['Rafi in 4821', 'Hello', '/r/4821']])
+  }).toPass({ timeout: 10_000 })
 
   const stopped = page.waitForResponse((r) => r.url().endsWith('/push') && r.request().method() === 'DELETE')
   await page.getByRole('button', { name: 'Leave' }).click()
