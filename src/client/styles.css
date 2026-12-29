@@ -154,10 +154,12 @@ small,
   overflow: hidden;
   background: var(--bg);
   color: var(--ink);
+  isolation: isolate;
 }
 .bignumber canvas {
   position: absolute;
   inset: 0;
+  z-index: 1;
   animation: appear 0.35s;
 }
 .digits {
@@ -180,8 +182,65 @@ small,
 .digits .empty {
   translate: 0 -0.12em;
 }
+/* A flat bubble that turns the digits inside it inside out, there from the first moment.
+   The 3D one fades in over it at the same size and place. */
+.flat {
+  position: absolute;
+  left: calc(50% + 0.11em);
+  top: calc(50% - 0.045em);
+  width: 1.04em;
+  translate: -50% -48%;
+  rotate: -8deg;
+  overflow: visible;
+  mix-blend-mode: difference;
+  fill: #fff;
+  stroke: #fff;
+  stroke-width: 0.77;
+  stroke-linejoin: round;
+  animation:
+    inflate 0.6s 0.1s cubic-bezier(0.3, 1.5, 0.5, 1) backwards,
+    float 5s 0.7s ease-in-out infinite alternate;
+}
+@media (pointer: coarse) {
+  .flat {
+    width: 1.18em;
+  }
+}
+.flat path {
+  stroke: none;
+}
+.digits span {
+  animation: rise 0.42s cubic-bezier(0.2, 0.9, 0.25, 1) backwards;
+}
+.digits span:nth-child(2) {
+  animation-delay: 0.06s;
+}
+.digits span:nth-child(3) {
+  animation-delay: 0.12s;
+}
+.digits span:nth-child(4) {
+  animation-delay: 0.18s;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(0.3em);
+  }
+}
+@keyframes inflate {
+  from {
+    transform: scale(0);
+  }
+}
+@keyframes float {
+  to {
+    transform: translate(0.01em, -0.025em) rotate(3deg);
+  }
+}
+/* Hidden only once the 3D version has faded in on top, so nothing blinks. */
 .drawn .digits {
   visibility: hidden;
+  transition: visibility 0s 0.35s;
 }
 @keyframes appear {
   from {

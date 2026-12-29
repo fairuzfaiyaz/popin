@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Joined, JoinRequest } from '../shared/protocol'
 import { api } from './api'
 import { BigNumber } from './BigNumber'
-import { savePass } from './passes'
+import { dropPass, findPass, findPassByKey, savePass } from './passes'
 import { currentNotice, navigate } from './router'
 import { SITE_NAME } from './site'
 import { ThemeButton } from './ui'
@@ -45,7 +45,7 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
       const joined =
         by === 'new'
           ? await api<Joined>('/rooms', { method: 'POST' })
-          : await api<Joined>('/join', { method: 'POST', body: by })
+          : ((await comeBack(by)) ?? (await api<Joined>('/join', { method: 'POST', body: by })))
       savePass(joined)
       setPin(joined.pin)
       input.current?.blur()
@@ -122,6 +122,20 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
       </footer>
     </main>
   )
+}
+
+/** Someone already in the room returns as themselves, not as a second guest without their old rights. */
+async function comeBack(by: JoinRequest): Promise<Joined | undefined> {
+  const pass = 'key' in by ? findPassByKey(by.key) : findPass(by.pin)
+  if (!pass) return
+  try {
+    await api(`/rooms/${pass.id}`)
+    return pass
+  } catch (error) {
+    const { code } = error as { code?: string }
+    if (code !== 'not-found' && code !== 'signed-out') throw error
+    dropPass(pass.pin)
+  }
 }
 
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))

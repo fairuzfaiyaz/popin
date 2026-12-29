@@ -156,3 +156,20 @@ test('the room number stays on one line and clear of the invitation at any scree
     if (width === 1536 || width === 2560) await shot(page, `wide-${width}`)
   }
 })
+
+test('the owner comes back as the owner, by number or by invitation', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Create a room' }).click()
+  await expect(page.getByText('Your room is open')).toBeVisible()
+  const pin = page.url().slice(-4)
+  const key = await page.evaluate(() => JSON.parse(localStorage.getItem('passes')!)[0].key)
+  for (const enter of [
+    () => page.getByLabel('Room number, 4 digits').fill(pin),
+    () => page.goto(`/j#${key}`),
+  ]) {
+    await page.getByRole('button', { name: 'Leave' }).click()
+    await enter()
+    await expect(page.getByRole('button', { name: 'End room' })).toBeVisible()
+    await expect(page.getByText('Guest 2')).toHaveCount(0)
+  }
+})

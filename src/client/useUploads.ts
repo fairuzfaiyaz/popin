@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS } from '../shared/protocol'
 import { ApiError, api } from './api'
 
@@ -12,6 +12,14 @@ let nextKey = 1
 export function useUploads(roomId: string) {
   const [uploads, setUploads] = useState<Upload[]>([])
   const stops = useRef(new Map<number, AbortController>())
+
+  // Leaving the room stops what was still on its way.
+  useEffect(() => {
+    const running = stops.current
+    return () => {
+      for (const stop of running.values()) stop.abort()
+    }
+  }, [])
 
   const add = useCallback(
     (files: Iterable<File>) => {

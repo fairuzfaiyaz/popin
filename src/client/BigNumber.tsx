@@ -4,6 +4,9 @@ import { watchTheme } from './theme'
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
+/** How long the digits take to rise into place, as in the CSS. */
+const RISE_MS = 620
+
 /** False without a graphics card: drawing glass on the processor would freeze the page for seconds. */
 let capable: boolean | undefined
 function canDrawGlass(): boolean {
@@ -33,8 +36,8 @@ type Props = {
 }
 
 /**
- * The room number at full size with glass in front of it. Plain text until the
- * 3D code has loaded, and for good on devices that cannot draw it.
+ * The room number at full size with glass in front of it. Plain text under a flat
+ * bubble until the 3D code is ready, and for good on devices that cannot draw it.
  */
 export function BigNumber({ text, refusals = 0, entering = false, aim = null, layout }: Props) {
   const holder = useRef<HTMLDivElement>(null)
@@ -48,11 +51,27 @@ export function BigNumber({ text, refusals = 0, entering = false, aim = null, la
     if (!canDrawGlass()) return
     let gone = false
     let stopWatching = () => {}
-    Promise.all([import('./glass'), document.fonts.load('600 100px "Geist Variable"', '0123456789')])
+    Promise.all([
+      import('./glass').then(async (glass) => {
+        await glass.prepareGlass()
+        return glass
+      }),
+      document.fonts.load('600 100px "Geist Variable"', '0123456789'),
+      // The digits finish rising before the glass takes over from them.
+      calm() || new Promise((done) => setTimeout(done, RISE_MS)),
+    ])
       .then(([{ createGlassNumber }]) => {
         if (gone || !holder.current) return
-        const boxes = () => [...row.current!.children].map((el) => el.getBoundingClientRect())
-        const made = createGlassNumber(holder.current, boxes, { calm: calm() })
+        const boxes = () => [...row.current!.querySelectorAll('span')].map((el) => el.getBoundingClientRect())
+        const made = createGlassNumber(holder.current, boxes, {
+          calm: calm(),
+          grown: aimed.current === null,
+          onLost: () => {
+            glass.current?.dispose()
+            glass.current = null
+            setDrawn(false)
+          },
+        })
         glass.current = made
         made.show(latest.current)
         made.aim(aimed.current)
@@ -95,6 +114,13 @@ export function BigNumber({ text, refusals = 0, entering = false, aim = null, la
             {text[i]}
           </span>
         ))}
+        {aim === null && (
+          <svg className="flat" viewBox="-1.76 -1.335 3.47 3.17">
+            <title>Speech bubble</title>
+            <rect x="-1.3" y="-.95" width="2.6" height="1.9" rx=".85" />
+            <path d="M-1.68 0Q-1.7 1-1.58 1.72-1.05 1.34-.1 1.32L0 .5Z" />
+          </svg>
+        )}
       </div>
     </div>
   )

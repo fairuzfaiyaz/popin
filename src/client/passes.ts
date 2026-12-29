@@ -16,6 +16,7 @@ function read(): Joined[] {
 }
 
 export const findPass = (pin: string) => read().find((pass) => pass.pin === pin)
+export const findPassByKey = (key: string) => read().find((pass) => pass.key === key)
 
 export function savePass(pass: Joined): void {
   localStorage.setItem(

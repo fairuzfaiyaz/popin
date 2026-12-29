@@ -4,7 +4,7 @@ import { BigNumber } from './BigNumber'
 import { Composer } from './Composer'
 import { bytes, count } from './format'
 import { MessageView } from './MessageView'
-import { dropPass } from './passes'
+import { dropPass, savePass } from './passes'
 import { SITE_NAME } from './site'
 import { ConfirmButton, CopyButton, Icon, Qr, ThemeButton } from './ui'
 import { type Ending, useRoom } from './useRoom'
@@ -37,6 +37,10 @@ export function Room({ pass, onLeave }: { pass: Joined; onLeave: (notice?: strin
   const online = members.filter((m) => m.online)
   const typing = members.filter((m) => m.id !== me && state.typing[m.id])
   const waiting = room && online.length < 2 && !state.messages.some((m) => m.kind !== 'note') ? room : null
+  const key = room?.key
+  useEffect(() => {
+    if (key && key !== pass.key) savePass({ ...pass, key })
+  }, [key, pass])
   useUnreadTitle(pass.pin, state.messages, me)
 
   return (

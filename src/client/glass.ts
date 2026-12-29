@@ -57,30 +57,30 @@ function move(s: Spring, dt: number, stiffness: number, damping: number): number
   return s.at
 }
 
-export function createGlassNumber(
-  holder: HTMLElement,
-  boxes: () => DOMRect[],
-  { calm }: { calm: boolean },
-): GlassNumber {
+/** Everything slow to make. There is one, kept between screens so that only the first one waits. */
+type Stage = ReturnType<typeof buildStage>
+let stage: Stage | undefined
+
+function buildStage() {
   const coarse = matchMedia('(pointer: coarse)').matches
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.toneMapping = NoToneMapping
-  let ratio = Math.min(devicePixelRatio, coarse ? 1.6 : 1.75)
+  const ratio = Math.min(devicePixelRatio, coarse ? 1.6 : 1.75)
   renderer.setPixelRatio(ratio)
   renderer.domElement.setAttribute('aria-hidden', 'true')
-  holder.append(renderer.domElement)
+  // A browser may take the graphics card back at any time. Start again from nothing when it does.
+  renderer.domElement.addEventListener('webglcontextlost', () => {
+    stage = undefined
+  })
 
   const scene = new Scene()
   const camera = new PerspectiveCamera(FOV, 1, 0.1, 50)
   camera.position.z = DISTANCE
   const pmrem = new PMREMGenerator(renderer)
   const room = new RoomEnvironment()
-  const environment = pmrem.fromScene(room, 0.03).texture
-  scene.environment = environment
+  scene.environment = pmrem.fromScene(room, 0.03).texture
   room.dispose()
   pmrem.dispose()
-
-  // ---- Digits ---------------------------------------------------------------
 
   const atlas = drawAtlas(coarse ? 512 : 1024)
   atlas.anisotropy = 8
@@ -127,8 +127,6 @@ export function createGlassNumber(
     }
   })
 
-  // ---- Glass ----------------------------------------------------------------
-
   const glass = new MeshPhysicalMaterial({
     transmission: 1,
     thickness: 1.5,
@@ -142,12 +140,47 @@ export function createGlassNumber(
   const drop = new Mesh(new SphereGeometry(0.42, 64, 64), glass)
   scene.add(bubble, drop)
 
-  const body = { x: spring(0), y: spring(0), size: spring(calm ? 1 : 0), spin: spring(0), shake: spring(0) }
+  return { coarse, renderer, ratio, scene, camera, background, ink, digits, glass, bubble, drop }
+}
+
+/** Builds the stage and its shaders without holding up the page. */
+export async function prepareGlass(): Promise<void> {
+  stage ??= buildStage()
+  await stage.renderer.compileAsync(stage.scene, stage.camera)
+}
+
+export function createGlassNumber(
+  holder: HTMLElement,
+  boxes: () => DOMRect[],
+  { calm, grown, onLost }: { calm: boolean; grown: boolean; onLost: () => void },
+): GlassNumber {
+  stage ??= buildStage()
+  const here = stage
+  const { coarse, renderer, scene, camera, background, ink, digits, glass, bubble, drop } = here
+  for (const { uniforms } of digits) {
+    uniforms.from.value = uniforms.to.value = BLANK
+    uniforms.roll.value = 1
+  }
+  holder.append(renderer.domElement)
+  renderer.domElement.addEventListener('webglcontextlost', onLost)
+
+  const body = {
+    x: spring(0),
+    y: spring(0),
+    size: spring(calm || grown ? 1 : 0),
+    spin: spring(0),
+    shake: spring(0),
+  }
   const aimed = { x: spring(0.11), y: spring(0), size: spring(1) }
   let place: number | null = null
   const trail = { x: spring(0), y: spring(0) }
   const pointer = { x: 0, y: 0 }
   body.size.to = 1
+  if (grown) {
+    // The flat bubble was already there: give it a nudge as it turns to glass.
+    body.size.speed = -1.6
+    body.spin.speed = 2.2
+  }
   let unit = 1
   let center = { x: 0, y: 0 }
   let stacked = false
@@ -271,9 +304,9 @@ export function createGlassNumber(
     slow = slow * 0.96 + (gap > 30 ? 0.04 : 0)
     if (slow < 0.7) return
     slow = 0
-    if (ratio > 1) {
-      ratio = Math.max(1, ratio - 0.35)
-      renderer.setPixelRatio(ratio)
+    if (here.ratio > 1) {
+      here.ratio = Math.max(1, here.ratio - 0.35)
+      renderer.setPixelRatio(here.ratio)
     } else if (gap > 90 && !entering) {
       settle()
     }
@@ -363,10 +396,7 @@ export function createGlassNumber(
       resize.disconnect()
       window.removeEventListener('pointermove', onPointer)
       document.removeEventListener('visibilitychange', onVisible)
-      for (const thing of [atlas, plane, glass, environment, bubble.geometry, drop.geometry]) thing.dispose()
-      for (const d of digits) d.mesh.material.dispose()
-      renderer.dispose()
-      renderer.forceContextLoss()
+      renderer.domElement.removeEventListener('webglcontextlost', onLost)
       renderer.domElement.remove()
     },
   }

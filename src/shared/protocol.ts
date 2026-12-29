@@ -85,7 +85,8 @@ export type ErrorCode =
   | 'wrong-password'
 
 export type Failure = { error: ErrorCode; retryAt?: number }
-export type Joined = { id: string; pin: string }
+/** `key` is only filled in once the room itself has said it. */
+export type Joined = { id: string; pin: string; key?: string }
 
 export type AdminRoom = {
   id: string
