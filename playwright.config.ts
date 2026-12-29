@@ -9,7 +9,10 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:4173',
     extraHTTPHeaders: { 'CF-Connecting-IP': visitor },
-    launchOptions: { executablePath: process.env.CHROME_PATH },
+    // The whole browser rather than Playwright's cut-down one, which cannot show notifications.
+    ...(process.env.CHROME_PATH
+      ? { launchOptions: { executablePath: process.env.CHROME_PATH } }
+      : { channel: 'chromium' }),
     contextOptions: { reducedMotion: 'reduce' },
     trace: 'retain-on-failure',
   },
