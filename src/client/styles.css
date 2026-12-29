@@ -192,6 +192,7 @@ small,
   translate: -50% -48%;
   rotate: -8deg;
   overflow: visible;
+  pointer-events: none;
   mix-blend-mode: difference;
   fill: #fff;
   stroke: #fff;
