@@ -4,15 +4,15 @@ Everything needed to add Popin to a portfolio site. Screenshots are in this same
 
 ## Quick facts
 
-| | |
-| --- | --- |
-| Name | Popin |
-| Type | Web app: temporary chat rooms |
-| Live site | https://popin.fairuzfaiyaz.workers.dev |
-| Code | https://github.com/fairuzfaiyaz/popin (private, so do not link it publicly unless it is opened up) |
-| Date | December 2026 |
-| Status | Live, free to use, no account needed |
-| Made with | Claude, which wrote the code from Faiyaz's idea, decisions and design choice |
+|           |                                                                                                    |
+| --------- | -------------------------------------------------------------------------------------------------- |
+| Name      | Popin                                                                                              |
+| Type      | Web app: temporary chat rooms                                                                      |
+| Live site | https://popin.fairuzfaiyaz.workers.dev                                                             |
+| Code      | https://github.com/fairuzfaiyaz/popin (private, so do not link it publicly unless it is opened up) |
+| Date      | December 2026                                                                                      |
+| Status    | Live, free to use, no account needed                                                               |
+| Made with | Claude, which wrote the code from Faiyaz's idea, decisions and design choice                       |
 
 ## One line
 
@@ -62,16 +62,16 @@ TypeScript, React 19, Vite, Three.js, Hono, Zod, Shiki, Cloudflare Workers and D
 
 ## Pictures
 
-| File | Shows | Use |
-| --- | --- | --- |
-| `home-dark.png` | Home page, dark | Cover |
-| `home-light.png` | Home page, light | Cover, light theme |
-| `room-open-dark.png` | A new room with its number and QR code | Gallery |
-| `chat-dark.png` | A chat on a computer | Gallery |
-| `home-phone-dark.png` | Home page on a phone | Gallery |
-| `chat-phone-dark.png` | A chat on a phone | Gallery |
-| `rules-light.png` | Rules page | Optional |
-| `icon.png` | App icon | Logo |
+| File                  | Shows                                  | Use                |
+| --------------------- | -------------------------------------- | ------------------ |
+| `home-dark.png`       | Home page, dark                        | Cover              |
+| `home-light.png`      | Home page, light                       | Cover, light theme |
+| `room-open-dark.png`  | A new room with its number and QR code | Gallery            |
+| `chat-dark.png`       | A chat on a computer                   | Gallery            |
+| `home-phone-dark.png` | Home page on a phone                   | Gallery            |
+| `chat-phone-dark.png` | A chat on a phone                      | Gallery            |
+| `rules-light.png`     | Rules page                             | Optional           |
+| `icon.png`            | App icon                               | Logo               |
 
 ## Please keep accurate
 
