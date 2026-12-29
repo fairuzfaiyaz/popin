@@ -1,0 +1,125 @@
+import { readFileSync } from 'node:fs'
+import { devices, expect, type Page, test } from '@playwright/test'
+
+const SHOTS = process.env.SHOTS
+const shot = async (page: Page, name: string) => {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png` })
+}
+const say = async (page: Page, text: string) => {
+  await page.getByLabel('Message', { exact: true }).fill(text)
+  await page.getByRole('button', { name: 'Send' }).click()
+}
+const noSideways = async (page: Page) =>
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+
+test('two people share a room, from opening it to erasing it', async ({ browser }) => {
+  const problems: string[] = []
+  const pc = await (await browser.newContext({ viewport: { width: 1360, height: 850 } })).newPage()
+  const { defaultBrowserType: _, ...iphone } = devices['iPhone 14']
+  const phone = await (await browser.newContext(iphone)).newPage()
+  for (const page of [pc, phone]) {
+    page.on('pageerror', (e) => problems.push(e.message))
+    page.on('console', (m) => m.type() === 'error' && problems.push(m.text()))
+  }
+
+  await pc.goto('/')
+  await phone.goto('/')
+  await shot(pc, 'home-pc')
+  await shot(phone, 'home-phone')
+  await noSideways(phone)
+  await pc.getByRole('button', { name: 'Open a room' }).click()
+  await pc.waitForURL(/\/r\/\d{4}$/)
+  await expect(pc.getByRole('heading', { name: 'Your room is open' })).toBeVisible()
+  await shot(pc, 'new-pc')
+  const pin = pc.url().slice(-4)
+
+  await phone.getByLabel('Room number').pressSequentially(pin)
+  await phone.waitForURL(`**/r/${pin}`)
+  await expect(phone.getByText('2 people here')).toBeVisible()
+
+  await say(phone, 'Made it. Can you send me that config?')
+  await say(pc, 'Yes, two seconds. Docs are at https://vite.dev/config/ too.')
+  await say(
+    pc,
+    "```ts\nimport { defineConfig } from 'vite'\n\nexport default defineConfig({\n  server: { port: 5173 },\n})\n```",
+  )
+  await expect(phone.locator('figure.code')).toContainText('5173')
+  await expect(phone.locator('figure.code span[style]').first()).toBeVisible()
+
+  const big = Buffer.alloc(5_000_000, 'popin!')
+  await pc.locator('input[type=file]').setInputFiles([
+    { name: 'photo.png', mimeType: 'image/png', buffer: readFileSync('e2e/photo.png') },
+    { name: 'backup.zip', mimeType: 'application/zip', buffer: big },
+  ])
+  await expect(phone.getByRole('link', { name: /backup.zip/ })).toBeVisible()
+  await expect(phone.getByRole('img', { name: 'photo.png' })).toBeVisible()
+  const [download] = await Promise.all([
+    phone.waitForEvent('download'),
+    phone.getByRole('link', { name: /backup.zip/ }).click(),
+  ])
+  expect(readFileSync(await download.path()).equals(big)).toBe(true)
+
+  await phone.getByRole('button', { name: 'Invite' }).click()
+  await phone.getByLabel('Your name in this room').fill('Rafi')
+  await phone.getByLabel('Your name in this room').press('Enter')
+  await shot(phone, 'panel-phone')
+  await phone.getByRole('button', { name: 'Close' }).click()
+  await expect(pc.getByRole('listitem').filter({ hasText: /^Rafi/ })).toBeVisible()
+  await say(phone, 'Got everything, thanks!')
+  await expect(pc.getByText('Got everything, thanks!')).toBeVisible()
+  await pc.waitForTimeout(400)
+  await shot(pc, 'room-pc')
+  await shot(phone, 'room-phone')
+  await noSideways(phone)
+
+  await phone.reload()
+  await expect(phone.getByText('Got everything, thanks!')).toBeVisible()
+
+  const admin = await (await browser.newContext({ viewport: { width: 1360, height: 850 } })).newPage()
+  await admin.goto('/admin')
+  await admin.getByLabel('Password').fill('change-me-locally')
+  await admin.getByRole('button', { name: 'Sign in' }).click()
+  await admin.getByRole('button', { name: new RegExp(pin) }).click()
+  await expect(admin.getByText('Got everything, thanks!')).toBeVisible()
+  await expect(admin.getByRole('img', { name: 'photo.png' })).toBeVisible()
+  await admin.waitForTimeout(400)
+  await shot(admin, 'admin-pc')
+  await admin.setViewportSize({ width: 390, height: 844 })
+  await noSideways(admin)
+  await admin.getByRole('button', { name: 'Back' }).click()
+  await shot(admin, 'admin-phone')
+
+  expect(problems).toEqual([])
+  await pc.getByRole('button', { name: 'End room' }).click()
+  await pc.getByRole('button', { name: 'Erase everything?' }).click()
+  await expect(phone.getByText(/Everything in it is erased/)).toBeVisible()
+  await shot(phone, 'ended-phone')
+})
+
+test('an invite link walks straight in, and a wrong number says so', async ({ browser }) => {
+  const a = await (await browser.newContext()).newPage()
+  await a.goto('/')
+  await a.getByRole('button', { name: 'Open a room' }).click()
+  await a.waitForURL(/\/r\/\d{4}$/)
+  const cookies = await a.context().cookies()
+  const id = cookies
+    .find((c) => c.name === 'room')!
+    .path.split('/')
+    .at(-1)
+  const key = await a.evaluate(async (room) => {
+    const ws = new WebSocket(`${location.origin.replace('http', 'ws')}/api/rooms/${room}/socket`)
+    return new Promise<string>((done) => {
+      ws.onmessage = (e) => done(JSON.parse(e.data).room.key)
+    })
+  }, id)
+  const b = await (await browser.newContext({ colorScheme: 'dark' })).newPage()
+  await b.goto(`/j#${key}`)
+  await b.waitForURL(/\/r\/\d{4}$/)
+  await say(b, 'hello from the link')
+  await expect(a.getByText('hello from the link')).toBeVisible()
+  await shot(b, 'room-dark')
+  const c = await (await browser.newContext({ colorScheme: 'dark' })).newPage()
+  await c.goto(`/r/${a.url().endsWith('0000') ? '0001' : '0000'}`)
+  await expect(c.getByText(/No room has that number/)).toBeVisible()
+  await shot(c, 'home-dark')
+})

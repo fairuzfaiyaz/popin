@@ -1,0 +1,55 @@
+name: Check and deploy
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CF_SEND_TELEMETRY: "false"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: cp .dev.vars.example .dev.vars
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install --with-deps chromium
+      - run: npm run e2e
+
+  deploy:
+    needs: check
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency: deploy
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v6
+        if: env.CLOUDFLARE_API_TOKEN != ''
+      - uses: actions/setup-node@v6
+        if: env.CLOUDFLARE_API_TOKEN != ''
+        with: { node-version: 24, cache: npm }
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        run: npm ci
+      - if: env.CLOUDFLARE_API_TOKEN != ''
+        name: Deploy
+        env:
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: |
+          test ${#ADMIN_PASSWORD} -ge 12 || { echo "::error::Set the ADMIN_PASSWORD secret to 12 characters or more"; exit 1; }
+          umask 077
+          jq -n '{ADMIN_PASSWORD: env.ADMIN_PASSWORD}' > "$RUNNER_TEMP/secrets.json"
+          npx cf deploy --secrets-file "$RUNNER_TEMP/secrets.json"
+      - if: env.CLOUDFLARE_API_TOKEN == ''
+        run: echo "::notice::Not deployed. Add the Cloudflare secrets listed in README.md first."
