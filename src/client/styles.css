@@ -463,9 +463,15 @@ small,
   margin: -28px -36px 0;
   padding: 0 36px 6px;
 }
+/* Sized by the column it sits in, which stops growing on wide screens. */
+.waiting .bignumber {
+  container-type: size;
+}
 .waiting .digits {
   bottom: 170px;
-  font-size: min(25vw, 50vh);
+  flex-wrap: nowrap;
+  align-items: center;
+  font-size: min(38cqw, (100cqh - 200px) * 1.15);
 }
 .hand {
   position: relative;
@@ -992,9 +998,6 @@ select {
   .waiting {
     margin: -28px -14px 0;
     padding: 0 18px 6px;
-  }
-  .waiting .digits {
-    font-size: 38vw;
   }
   .hand {
     align-items: end;

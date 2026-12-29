@@ -123,3 +123,36 @@ test('an invite link walks straight in, and a wrong number says so', async ({ br
   await expect(c.getByText(/No room has that number/)).toBeVisible()
   await shot(c, 'home-dark')
 })
+
+test('the room number stays on one line and clear of the invitation at any screen size', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Create a room' }).click()
+  await expect(page.getByText('Your room is open')).toBeVisible()
+  for (const [width, height] of [
+    [360, 640],
+    [390, 844],
+    [820, 1180],
+    [844, 390],
+    [1024, 768],
+    [1280, 640],
+    [1366, 768],
+    [1536, 960],
+    [1920, 1080],
+    [2560, 1300],
+    [3440, 1440],
+  ] as const) {
+    await page.setViewportSize({ width, height })
+    const fits = await page.evaluate(() => {
+      const box = (el: Element) => el.getBoundingClientRect()
+      const digits = [...document.querySelectorAll('.waiting .digits span')].map(box)
+      const area = box(document.querySelector('.waiting')!)
+      return {
+        oneLine: new Set(digits.map((d) => Math.round(d.top))).size === 1,
+        inside: digits.every((d) => d.left >= area.left && d.right <= area.right && d.top >= area.top),
+        clear: digits.every((d) => d.bottom <= box(document.querySelector('.hand')!).top),
+      }
+    })
+    expect(fits, `${width} x ${height}`).toEqual({ oneLine: true, inside: true, clear: true })
+    if (width === 1536 || width === 2560) await shot(page, `wide-${width}`)
+  }
+})
