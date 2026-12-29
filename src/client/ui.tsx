@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { encode } from 'uqr'
+import { toggleTheme } from './theme'
 
 const PATHS = {
   attach:
@@ -11,6 +12,8 @@ const PATHS = {
     'M9 11.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7ZM2.500 19.500c.5-3.500 3-5.500 6.500-5.500s6 2 6.500 5.500M16 5a3.200 3.200 0 0 1 0 6.200M18 14.300c2 .7 3.200 2.500 3.500 5.200',
   file: 'M6 3h8l5 5v13H6ZM14 3v5h5',
   trash: 'M4 7h16M9 7V4h6v3M6.500 7l1 13h9l1-13',
+  theme:
+    'M12 3.500a8.500 8.500 0 1 0 0 17ZM12 3.500a8.500 8.500 0 0 1 0 17M12 8.500h5.500M12 12h8M12 15.500h5.500',
   down: 'M12 5v13M6 12l6 6 6-6',
 } as const
 
@@ -22,12 +25,12 @@ export function Icon({ name }: { name: keyof typeof PATHS }) {
   )
 }
 
-/** The enamel number plate: how a room's number looks everywhere on the site. */
-export function Plate({ pin, small }: { pin: string; small?: boolean }) {
+export function ThemeButton() {
   return (
-    <span className={small ? 'plate small' : 'plate'}>
-      <span className="digits">{pin}</span>
-    </span>
+    <button type="button" className="theme" title="Switch between light and dark" onClick={toggleTheme}>
+      <Icon name="theme" />
+      <span className="hidden">Switch between light and dark</span>
+    </button>
   )
 }
 

@@ -77,6 +77,7 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
   const [state, dispatch] = useReducer(reduce, start)
   const socket = useRef<WebSocket>(null)
   const ended = useRef(onEnd)
+  const unsent = useRef<ClientEvent[]>([])
   ended.current = onEnd
 
   useEffect(() => {
@@ -100,7 +101,10 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
         answered = true
         if (data === HEARTBEAT.pong) return
         const event = JSON.parse(data) as ServerEvent
-        if (event.t === 'welcome') attempt = 0
+        if (event.t === 'welcome') {
+          attempt = 0
+          for (const late of unsent.current.splice(0)) ws.send(JSON.stringify(late))
+        }
         if (event.t === 'closed') return stop(event.reason)
         if (event.t === 'removed') return stop('removed')
         dispatch(event)
@@ -157,7 +161,11 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
   }, [pass.id])
 
   const send = useCallback((event: ClientEvent): boolean => {
-    if (socket.current?.readyState !== WebSocket.OPEN) return false
+    if (socket.current?.readyState !== WebSocket.OPEN) {
+      // The composer keeps what it could not send. A pressed button has nowhere to keep it, so it waits here.
+      if (event.t !== 'text' && event.t !== 'code' && event.t !== 'typing') unsent.current.push(event)
+      return false
+    }
     socket.current.send(JSON.stringify(event))
     return true
   }, [])

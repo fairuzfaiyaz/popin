@@ -27,7 +27,7 @@ test('two people share a room, from opening it to erasing it', async ({ browser 
   await shot(pc, 'home-pc')
   await shot(phone, 'home-phone')
   await noSideways(phone)
-  await pc.getByRole('button', { name: 'Open a room' }).click()
+  await pc.getByRole('button', { name: 'Create a room' }).click()
   await pc.waitForURL(/\/r\/\d{4}$/)
   await expect(pc.getByRole('heading', { name: 'Your room is open' })).toBeVisible()
   await shot(pc, 'new-pc')
@@ -99,7 +99,7 @@ test('two people share a room, from opening it to erasing it', async ({ browser 
 test('an invite link walks straight in, and a wrong number says so', async ({ browser }) => {
   const a = await (await browser.newContext()).newPage()
   await a.goto('/')
-  await a.getByRole('button', { name: 'Open a room' }).click()
+  await a.getByRole('button', { name: 'Create a room' }).click()
   await a.waitForURL(/\/r\/\d{4}$/)
   const cookies = await a.context().cookies()
   const id = cookies

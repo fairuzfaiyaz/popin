@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Joined, JoinRequest } from '../shared/protocol'
 import { api } from './api'
+import { BigNumber } from './BigNumber'
 import { savePass } from './passes'
 import { currentNotice, navigate } from './router'
 import { SITE_NAME } from './site'
+import { ThemeButton } from './ui'
 
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -11,17 +13,29 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
   const [pin, setPin] = useState(given)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
+  const [typing, setTyping] = useState(false)
+  const [refusals, setRefusals] = useState(0)
   const [problem, setProblem] = useState(currentNotice() ?? '')
   const input = useRef<HTMLInputElement>(null)
   const started = useRef(false)
+  const idle = useIdleNumber(!pin && !typing)
 
   useEffect(() => {
     document.title = `${SITE_NAME}: chat rooms that erase themselves`
-    // An invitation opens the door by itself, once, even if React runs effects twice.
+    // An invitation walks in by itself, once, even if React runs effects twice.
     if (started.current) return
     started.current = true
     if (inviteKey !== undefined) enter({ key: inviteKey })
     else if (given) enter({ pin: given })
+  }, [])
+
+  // With a keyboard at hand, just typing the number is enough.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (/^\d$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) input.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
   }, [])
 
   async function enter(by: JoinRequest | 'new') {
@@ -34,16 +48,22 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
           : await api<Joined>('/join', { method: 'POST', body: by })
       savePass(joined)
       setPin(joined.pin)
-      setOpen(true)
-      if (!calm()) await new Promise((done) => setTimeout(done, 620))
+      input.current?.blur()
+      if (!calm()) {
+        if (by === 'new' || 'key' in by) await pause(450)
+        setOpen(true)
+        await pause(620)
+      }
       navigate(`/r/${joined.pin}`, { replace: by !== 'new' && 'key' in by })
     } catch (error) {
-      const invited = by !== 'new' && 'key' in by && (error as { code?: string }).code !== 'offline'
+      const { code } = error as { code?: string }
+      const invited = by !== 'new' && 'key' in by && code !== 'offline'
       setProblem(
-        invited && ['not-found', 'bad-request'].includes((error as { code: string }).code)
+        invited && (code === 'not-found' || code === 'bad-request')
           ? 'This invitation no longer works. The room has closed.'
           : (error as Error).message,
       )
+      setRefusals((n) => n + 1)
       setPin('')
       setBusy(false)
       if (by !== 'new' && !invited) input.current?.focus()
@@ -58,63 +78,69 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
   }
 
   return (
-    <main className="home">
-      <section className="pitch">
-        <p className="wordmark">{SITE_NAME}</p>
-        <h1>
-          <span>Open a room.</span> <span>Share its number.</span>
-        </h1>
-        <p>
-          Talk, paste code and swap files from any phone or computer. Ten minutes after the last person
-          leaves, the room erases itself.
-        </p>
+    <main className={`home ${typing ? 'typing' : ''} ${open ? 'open' : ''}`}>
+      <BigNumber
+        text={pin || typing ? pin.padEnd(4, '_') : idle}
+        refusals={refusals}
+        entering={open}
+        aim={(pin || typing) && !open ? Math.min(pin.length, 3) : null}
+        layout={String(typing)}
+      />
+      <input
+        ref={input}
+        id="pin"
+        name="pin"
+        className="pin"
+        value={pin}
+        onChange={(e) => type(e.target.value)}
+        onFocus={() => setTyping(true)}
+        onBlur={() => setTyping(false)}
+        readOnly={busy}
+        inputMode="numeric"
+        autoComplete="off"
+        aria-label="Room number, 4 digits"
+        aria-describedby="problem"
+      />
+      <header>
+        <b className="wordmark">{SITE_NAME.toLowerCase()}</b>
+        <ThemeButton />
         <button type="button" className="primary" disabled={busy} onClick={() => enter('new')}>
-          Open a room
+          Create a room
         </button>
-        <p className="fine">
-          No account needed. The people who run this site can read what is shared here, so keep passwords and
-          private details out of it.
-        </p>
-      </section>
-
-      <section className="street" aria-label="Join a room">
-        <div className={open ? 'frame open' : 'frame'}>
-          <div className="inside" />
-          <form className="door" onSubmit={(e) => e.preventDefault()}>
-            <span className="panel" />
-            <span className="panel" />
-            <label className="join">
-              <span className="hint">Got a number? Type it here.</span>
-              <span className={problem ? 'plate entry wrong' : 'plate entry'}>
-                <input
-                  ref={input}
-                  id="pin"
-                  name="pin"
-                  value={pin}
-                  onChange={(e) => type(e.target.value)}
-                  readOnly={busy}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  aria-label="Room number, 4 digits"
-                  aria-describedby="problem"
-                />
-                {[0, 1, 2, 3].map((i) => (
-                  <span key={i} className={i === pin.length ? 'cell next' : 'cell'} aria-hidden="true">
-                    {pin[i]}
-                  </span>
-                ))}
-              </span>
-            </label>
-            <p id="problem" className="problem" role="status">
-              {problem || (busy && !open ? 'Knocking…' : '')}
-            </p>
-            <span className="knob" />
-            <span className="panel tall" />
-            <span className="panel tall" />
-          </form>
+      </header>
+      <h1 className="hidden">{SITE_NAME}: chat rooms that erase themselves</h1>
+      <footer>
+        <div>
+          <button type="button" className="join" disabled={busy} onClick={() => input.current?.focus()}>
+            Join with a number
+          </button>
+          <p id="problem" className="pitch" role="status">
+            {problem || 'Chat, code and files on any device. The room erases itself when everyone leaves.'}
+          </p>
         </div>
-        <div className="step" />
-      </section>
+        <p className="fine">No account needed. Admins can read what is shared here.</p>
+      </footer>
     </main>
   )
+}
+
+const pause = (ms: number) => new Promise((done) => setTimeout(done, ms))
+
+/** Rolls through numbers while nobody is typing, one digit at a time. */
+function useIdleNumber(active: boolean): string {
+  const [number, setNumber] = useState('4821')
+  useEffect(() => {
+    if (!active || calm()) return
+    let place = 0
+    const timer = setInterval(() => {
+      if (document.hidden) return
+      const at = place++ % 4
+      setNumber((n) => {
+        const next = (Number(n[at]) + 1 + Math.floor(Math.random() * 8)) % 10
+        return n.slice(0, at) + next + n.slice(at + 1)
+      })
+    }, 1300)
+    return () => clearInterval(timer)
+  }, [active])
+  return number
 }

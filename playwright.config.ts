@@ -1,11 +1,16 @@
 import { defineConfig } from '@playwright/test'
 
+// Each run looks like a new visitor, so running the tests often does not trip the hourly limits.
+const visitor = `10.${Math.floor(Date.now() / 65536) % 256}.${Math.floor(Date.now() / 256) % 256}.${Date.now() % 256}`
+
 export default defineConfig({
   testDir: 'e2e',
   workers: 1,
   use: {
     baseURL: 'http://localhost:4173',
+    extraHTTPHeaders: { 'CF-Connecting-IP': visitor },
     launchOptions: { executablePath: process.env.CHROME_PATH },
+    contextOptions: { reducedMotion: 'reduce' },
     trace: 'retain-on-failure',
   },
   webServer: {

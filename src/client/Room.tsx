@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Joined, Member, Message, RoomInfo } from '../shared/protocol'
+import { BigNumber } from './BigNumber'
 import { Composer } from './Composer'
 import { bytes, count } from './format'
 import { MessageView } from './MessageView'
 import { dropPass } from './passes'
 import { SITE_NAME } from './site'
-import { ConfirmButton, CopyButton, Icon, Plate, Qr } from './ui'
+import { ConfirmButton, CopyButton, Icon, Qr, ThemeButton } from './ui'
 import { type Ending, useRoom } from './useRoom'
 import { useUploads } from './useUploads'
 
@@ -59,7 +60,7 @@ export function Room({ pass, onLeave }: { pass: Joined; onLeave: (notice?: strin
       }}
     >
       <header className="bar">
-        <Plate pin={pass.pin} small />
+        <b className="number">{pass.pin}</b>
         <span className="status" role="status">
           {status === 'online' ? `${count(online.length, 'person', 'people')} here` : 'Reconnecting…'}
         </span>
@@ -88,6 +89,11 @@ export function Room({ pass, onLeave }: { pass: Joined; onLeave: (notice?: strin
       </aside>
 
       <main className="chat">
+        {!waiting && (
+          <b className="ghost" aria-hidden="true">
+            {pass.pin}
+          </b>
+        )}
         <Log
           messages={state.messages}
           me={me}
@@ -137,7 +143,7 @@ const inviteLink = (room: RoomInfo) => `${location.origin}/j#${room.key}`
 function Invite({ room }: { room: RoomInfo }) {
   return (
     <div className="invite">
-      <Plate pin={room.pin} />
+      <b className="number">{room.pin}</b>
       <Qr text={inviteLink(room)} label="QR code that opens this room" />
       <CopyButton className="wide" text={inviteLink(room)}>
         Copy invite link
@@ -203,6 +209,7 @@ function SidePanel({ room, members, self, onRename, onLock, onKick, onEnd, onLea
           <button type="button" onClick={onLeave}>
             Leave
           </button>
+          <ThemeButton />
           {self?.owner && (
             <ConfirmButton confirm="Erase everything?" onConfirm={onEnd}>
               End room
@@ -312,9 +319,19 @@ function Log({ messages, me, owner, fileBase, onDelete, more, loadEarlier, waiti
       )}
       {waiting && (
         <div className="waiting">
-          <h1>Your room is open</h1>
-          <p>Give people this number, or let them scan the code.</p>
-          <Invite room={waiting} />
+          <BigNumber text={waiting.pin} aim={2} />
+          <div className="hand">
+            <Qr text={inviteLink(waiting)} label="QR code that opens this room" />
+            <div>
+              <h1>Your room is open</h1>
+              <p>
+                Share the number <b>{waiting.pin}</b>, or let people scan the code.
+              </p>
+              <CopyButton className="primary" text={inviteLink(waiting)}>
+                Copy invite link
+              </CopyButton>
+            </div>
+          </div>
         </div>
       )}
       <ol aria-live="polite">

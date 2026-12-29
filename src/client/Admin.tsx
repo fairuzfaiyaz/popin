@@ -5,7 +5,7 @@ import { ago, bytes, count, time } from './format'
 import { MessageView } from './MessageView'
 import { follows } from './Room'
 import { SITE_NAME } from './site'
-import { ConfirmButton, Plate } from './ui'
+import { ConfirmButton, ThemeButton } from './ui'
 
 const REFRESH_MS = 5000
 
@@ -108,6 +108,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
           />
           <span>Pause new rooms</span>
         </label>
+        <ThemeButton />
         <button
           type="button"
           onClick={() => api('/admin/session', { method: 'DELETE' }).finally(onSignedOut)}
@@ -146,7 +147,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                   aria-pressed={room.id === selected}
                   onClick={() => setSelected(room.id)}
                 >
-                  <Plate pin={room.pin} small />
+                  <b className="number">{room.pin}</b>
                   <span>
                     <b>{room.people ? count(room.people, 'person', 'people') : 'Empty'}</b>
                     <small>
