@@ -21,7 +21,12 @@ const preloadGlass: Plugin = {
             ]
           : []),
         ...(glass
-          ? [{ tag: 'link', attrs: { rel: 'modulepreload', href: `/${glass}`, crossorigin: '' } }]
+          ? [
+              {
+                tag: 'link',
+                attrs: { rel: 'modulepreload', href: `/${glass}`, crossorigin: '', fetchpriority: 'low' },
+              },
+            ]
           : []),
       ]
     },

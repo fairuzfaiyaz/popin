@@ -1,3 +1,4 @@
+if (location.pathname === '/') document.documentElement.dataset.home = ''
 // Runs before the first paint so a saved theme never flashes the other one.
 try {
   const saved = localStorage.getItem('theme')

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { type CSSProperties, useEffect, useRef, useState } from 'react'
 import type { GlassNumber } from './glass'
 import { watchTheme } from './theme'
 
@@ -21,6 +21,12 @@ function canDrawGlass(): boolean {
     probe?.getExtension('WEBGL_lose_context')?.loseContext()
   }
   return capable
+}
+
+/** The page itself plays the home page's opening before any script arrives. This is how far it has got, in ms. */
+function openingTime(): number {
+  const time = document.querySelector('.shell .flat')?.getAnimations()[0]?.currentTime
+  return typeof time === 'number' ? time : 0
 }
 
 type Props = {
@@ -46,6 +52,7 @@ export function BigNumber({ text, refusals = 0, entering = false, aim = null, la
   const latest = useRef(text)
   const aimed = useRef(aim)
   const [drawn, setDrawn] = useState(false)
+  const [since] = useState(openingTime)
 
   useEffect(() => {
     if (!canDrawGlass()) return
@@ -58,7 +65,7 @@ export function BigNumber({ text, refusals = 0, entering = false, aim = null, la
       }),
       document.fonts.load('600 100px "Geist Variable"', '0123456789'),
       // The digits finish rising before the glass takes over from them.
-      calm() || new Promise((done) => setTimeout(done, RISE_MS)),
+      calm() || new Promise((done) => setTimeout(done, RISE_MS - since)),
     ])
       .then(([{ createGlassNumber }]) => {
         if (gone || !holder.current) return
@@ -107,7 +114,12 @@ export function BigNumber({ text, refusals = 0, entering = false, aim = null, la
   }, [aim, layout])
 
   return (
-    <div ref={holder} className={drawn ? 'bignumber drawn' : 'bignumber'} aria-hidden="true">
+    <div
+      ref={holder}
+      className={drawn ? 'bignumber drawn' : 'bignumber'}
+      style={{ '--since': `${-since}ms` } as CSSProperties}
+      aria-hidden="true"
+    >
       <div ref={row} className="digits">
         {[0, 1, 2, 3].map((i) => (
           <span key={i} className={text[i] === '_' ? 'empty' : undefined}>
