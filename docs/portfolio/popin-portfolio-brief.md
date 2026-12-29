@@ -4,15 +4,15 @@ Everything needed to add Popin to a portfolio site. Screenshots are in this same
 
 ## Quick facts
 
-|           |                                                                                                    |
-| --------- | -------------------------------------------------------------------------------------------------- |
-| Name      | Popin                                                                                              |
-| Type      | Web app: temporary chat rooms                                                                      |
-| Live site | https://popin.fairuzfaiyaz.workers.dev                                                             |
-| Code      | https://github.com/fairuzfaiyaz/popin (private, so do not link it publicly unless it is opened up) |
-| Date      | December 2026                                                                                      |
-| Status    | Live, free to use, no account needed                                                               |
-| Made with | Claude, which wrote the code from Faiyaz's idea, decisions and design choice                       |
+|           |                                                                              |
+| --------- | ---------------------------------------------------------------------------- |
+| Name      | Popin                                                                        |
+| Type      | Web app: temporary chat rooms                                                |
+| Live site | https://popin.fairuzfaiyaz.workers.dev                                       |
+| Code      | https://github.com/fairuzfaiyaz/popin (public)                               |
+| Date      | December 2026                                                                |
+| Status    | Live, free to use, no account needed                                         |
+| Made with | Claude, which wrote the code from Faiyaz's idea, decisions and design choice |
 
 ## One line
 
@@ -77,4 +77,3 @@ TypeScript, React 19, Vite, Three.js, Hono, Zod, Shiki, Cloudflare Workers and D
 
 - Do not call it private or end-to-end encrypted: the admin can read rooms, and the site says so.
 - Do not state user numbers. None have been measured.
-- Do not publish the admin page's address.
