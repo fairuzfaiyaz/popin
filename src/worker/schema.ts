@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { type ClientEvent, type JoinRequest, LIMITS } from '../shared/protocol'
+import {
+  type ClientEvent,
+  type JoinRequest,
+  LIMITS,
+  type PushTarget,
+  type ReportRequest,
+} from '../shared/protocol'
+import { isPushService } from './push'
 
 /** Nothing a browser sends is trusted until it has passed one of these. */
 
@@ -23,12 +30,25 @@ export const clientEvent: z.ZodType<ClientEvent> = z.discriminatedUnion('t', [
   z.object({ t: z.literal('lock'), locked: z.boolean() }),
   z.object({ t: z.literal('kick'), id: z.number().int() }),
   z.object({ t: z.literal('end') }),
+  z.object({ t: z.literal('away'), away: z.boolean() }),
 ])
 
 export const joinRequest: z.ZodType<JoinRequest> = z.union([
   z.object({ pin: z.string().regex(/^\d{4}$/) }),
   z.object({ key: z.string().regex(/^[\w-]{22}$/) }),
 ])
+
+export const reportRequest: z.ZodType<ReportRequest> = z.object({
+  reason: z.enum(['illegal', 'abuse', 'spam', 'other']),
+  note: z.string().max(LIMITS.noteChars),
+})
+
+export const pushTarget: z.ZodType<PushTarget> = z.object({
+  endpoint: z.string().max(1000).refine(isPushService),
+  // An uncompressed P-256 point and a 16-byte secret.
+  p256dh: z.string().regex(/^B[\w-]{86}$/),
+  auth: z.string().regex(/^[\w-]{22}$/),
+})
 
 export const newFile = z.object({
   name: z

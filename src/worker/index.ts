@@ -4,7 +4,7 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { createMiddleware } from 'hono/factory'
 import type { ErrorCode, Failure, Joined } from '../shared/protocol'
 import { randomToken } from './crypto'
-import { joinRequest } from './schema'
+import { joinRequest, pushTarget, reportRequest } from './schema'
 
 export { Directory } from './directory'
 export { Room } from './room'
@@ -21,6 +21,7 @@ const STATUS: Record<ErrorCode, 400 | 401 | 403 | 404 | 423 | 429 | 503 | 507> =
   full: 423,
   'too-many-tries': 429,
   'too-many-rooms': 429,
+  'too-many-reports': 429,
   'site-full': 503,
   paused: 503,
   'no-space': 507,
@@ -31,6 +32,7 @@ const ADMIN_PATH = '/api/admin'
 const directory = () => exports.Directory.getByName('main')
 const roomById = (id: string) => exports.Room.getByName(id)
 const ipOf = (c: Context<App>) => c.req.header('CF-Connecting-IP') ?? 'local'
+const siteOf = (c: Context<App>) => new URL(c.req.url).origin
 const fail = (c: Context<App>, failure: Failure) => c.json(failure, STATUS[failure.error])
 
 const app = new Hono<App>().basePath('/api')
@@ -73,6 +75,22 @@ app.post('/join', async (c) => {
   const joined = await roomById(found.id).join(found.net)
   if ('error' in joined) return fail(c, joined)
   return enter(c, found.id, joined.pin, joined.token)
+})
+
+app.get('/push-key', async (c) => c.json({ key: (await directory().pushKeys()).publicKey }))
+
+app.post('/rooms/:id/report', async (c) => {
+  const report = reportRequest.safeParse(await c.req.json().catch(() => null))
+  if (!report.success) return fail(c, { error: 'bad-request' })
+  const id = c.req.param('id')
+  const token = getCookie(c, 'room')
+  // Only someone who has been let in can report, and the room keeps itself from then on.
+  if (!/^[\w-]{22}$/.test(id) || !token || !(await roomById(id).isMember(token)))
+    return fail(c, { error: 'signed-out' })
+  const refused = await directory().report(ipOf(c), id, report.data, siteOf(c))
+  if (refused) return fail(c, refused)
+  await roomById(id).markReported()
+  return c.json({ ok: true })
 })
 
 app.all('/rooms/:id/*', (c) => toRoom(c))
@@ -158,6 +176,25 @@ admin.post('/rooms/:id/block', async (c) => {
   if (typeof net !== 'string' || !net) return fail(c, { error: 'bad-request' })
   await directory().block(net)
   await roomById(c.req.param('id')).adminRemove(net)
+  return c.json({ ok: true })
+})
+
+admin.delete('/reports/:report', async (c) => {
+  const settled = await directory().dismissReport(Number(c.req.param('report')))
+  if (settled) await roomById(settled).clearReported()
+  return c.json({ ok: true })
+})
+
+admin.post('/push', async (c) => {
+  const target = pushTarget.safeParse(await c.req.json().catch(() => null))
+  if (!target.success) return fail(c, { error: 'bad-request' })
+  await directory().addAdminPush(target.data)
+  return c.json({ ok: true })
+})
+
+admin.delete('/push', async (c) => {
+  const { endpoint } = await c.req.json<{ endpoint: unknown }>()
+  await directory().removeAdminPush(String(endpoint))
   return c.json({ ok: true })
 })
 

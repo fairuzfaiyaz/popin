@@ -6,19 +6,30 @@ import {
   type ErrorCode,
   type Failure,
   HEARTBEAT,
+  HOLD_MS,
   LIMITS,
   type Member,
   type Message,
+  type PushTarget,
   type RoomInfo,
   type ServerEvent,
   type Transcript,
 } from '../shared/protocol'
 import { randomToken, sha256 } from './crypto'
 import { fileHeaders, parseRange } from './files'
-import { clientEvent, newFile } from './schema'
+import { type PushKeys, push } from './push'
+import { clientEvent, newFile, pushTarget } from './schema'
 
 const CHECK_MS = 5 * 60_000
 const UPLOAD_MS = 60 * 60_000
+/** At most one notification per person in this time, however busy the room. */
+const PUSH_GAP_MS = 15_000
+/** A free Worker may make 50 requests at a time; the rest is left for everything else. */
+const PUSH_MAX = 40
+const PUSH_TABLE = `CREATE TABLE IF NOT EXISTS pushes (
+  endpoint TEXT PRIMARY KEY, member_id INTEGER NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+  site TEXT NOT NULL
+) WITHOUT ROWID;`
 
 type MemberRow = { id: number; name: string; owner: number; net: string }
 type MessageRow = {
@@ -39,11 +50,17 @@ type FileRow = { id: string; member_id: number; name: string; type: string; size
 export class Room extends DurableObject<Env> {
   private sql = this.ctx.storage.sql
   private info: RoomInfo | undefined
+  private heldUntil: number | undefined
   private budgets = new Map<number, { left: number; at: number }>()
+  private pushedAt = new Map<number, number>()
+  private keys: PushKeys | undefined
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.info = ctx.storage.kv.get<RoomInfo>('info')
+    this.heldUntil = ctx.storage.kv.get<number>('heldUntil')
+    // Rooms opened before notifications existed do not have it yet.
+    if (this.info) this.sql.exec(PUSH_TABLE)
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT.ping, HEARTBEAT.pong))
   }
 
@@ -66,6 +83,7 @@ export class Room extends DurableObject<Env> {
       CREATE TABLE parts (
         file_id TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, UNIQUE (file_id, n)
       );
+      ${PUSH_TABLE}
     `)
     this.save({ id: info.id, pin: info.pin, key: info.key, locked: false, createdAt: Date.now() })
     await this.ctx.storage.setAlarm(Date.now() + EMPTY_ROOM_MS)
@@ -73,7 +91,7 @@ export class Room extends DurableObject<Env> {
   }
 
   async join(net: string): Promise<{ token: string; pin: string } | Failure> {
-    if (!this.info) return { error: 'not-found' }
+    if (!this.info || this.heldUntil) return { error: 'not-found' }
     if (this.info.locked) return { error: 'locked' }
     if (this.onlineIds().size >= LIMITS.peoplePerRoom) return { error: 'full' }
     return { token: await this.addMember(net, false), pin: this.info.pin }
@@ -104,8 +122,23 @@ export class Room extends DurableObject<Env> {
     await this.peopleChanged()
   }
 
+  async isMember(token: string): Promise<boolean> {
+    return !this.heldUntil && !!(await this.memberFor(token))
+  }
+
+  markReported(): void {
+    if (this.info) this.ctx.storage.kv.put('reported', true)
+  }
+
+  /** The admin has dealt with every report, so nothing is kept back any more. */
+  async clearReported(): Promise<void> {
+    if (this.heldUntil) return this.close('admin')
+    if (this.info) this.ctx.storage.kv.delete('reported')
+  }
+
   async close(reason: CloseReason): Promise<void> {
     if (!this.info) return
+    if (reason !== 'admin' && !this.heldUntil && this.ctx.storage.kv.get('reported')) return this.hold()
     const { id } = this.info
     this.broadcast({ t: 'closed', reason })
     this.info = undefined
@@ -115,10 +148,22 @@ export class Room extends DurableObject<Env> {
     await this.directory.removeRoom(id)
   }
 
+  /** Shuts a reported room to everyone but the admin, who gets a day to look before it is erased. */
+  private async hold(): Promise<void> {
+    this.heldUntil = Date.now() + HOLD_MS
+    this.ctx.storage.kv.put('heldUntil', this.heldUntil)
+    this.sql.exec('DELETE FROM pushes')
+    this.broadcast({ t: 'closed', reason: 'kept' })
+    for (const ws of this.ctx.getWebSockets()) ws.close(4001, 'closed')
+    await this.ctx.storage.setAlarm(this.heldUntil)
+    await this.report(0, Date.now())
+    await this.directory.holdRoom(this.info!.id, this.heldUntil)
+  }
+
   // ---- Members' own requests ------------------------------------------------
 
   override async fetch(request: Request): Promise<Response> {
-    if (!this.info) return failure('not-found', 404)
+    if (!this.info || this.heldUntil) return failure('not-found', 404)
     const me = await this.memberFor(request.headers.get('X-Room-Token'))
     if (!me) return failure('signed-out', 401)
 
@@ -130,6 +175,10 @@ export class Room extends DurableObject<Env> {
         return Response.json({ ok: true })
       case 'GET socket':
         return this.welcome(request, me)
+      case 'POST push':
+        return this.addPush(request, me)
+      case 'DELETE push':
+        return this.removePush(request, me)
       case 'GET messages':
         return Response.json(this.page(Number(url.searchParams.get('before')) || undefined))
       case 'POST files':
@@ -178,7 +227,7 @@ export class Room extends DurableObject<Env> {
   }
 
   override async webSocketMessage(ws: WebSocket, raw: string | ArrayBuffer): Promise<void> {
-    if (!this.info || typeof raw !== 'string') return
+    if (!this.info || this.heldUntil || typeof raw !== 'string') return
     const me = this.member(memberOf(ws))
     if (!me) return
     if (!this.spend(me.id)) return send(ws, { t: 'slow' })
@@ -186,6 +235,10 @@ export class Room extends DurableObject<Env> {
     try {
       event = clientEvent.parse(JSON.parse(raw))
     } catch {
+      return
+    }
+    if (event.t === 'away') {
+      ws.serializeAttachment({ ...(ws.deserializeAttachment() as Seat), away: event.away })
       return
     }
     await this.handle(event, me)
@@ -231,11 +284,11 @@ export class Room extends DurableObject<Env> {
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
-    if (this.info) await this.peopleChanged(ws)
+    if (this.info && !this.heldUntil) await this.peopleChanged(ws)
   }
 
   override async webSocketError(ws: WebSocket): Promise<void> {
-    if (this.info) await this.peopleChanged(ws)
+    if (this.info && !this.heldUntil) await this.peopleChanged(ws)
   }
 
   // ---- Lifetime -------------------------------------------------------------
@@ -243,6 +296,10 @@ export class Room extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     if (!this.info) return
     const now = Date.now()
+    if (this.heldUntil) {
+      if (now >= this.heldUntil) return this.close('admin')
+      return this.ctx.storage.setAlarm(this.heldUntil)
+    }
     // Phones that lose signal never say goodbye; missing heartbeats give them away.
     let lastSeen = 0
     const gone = this.ctx.getWebSockets().filter((ws) => {
@@ -314,7 +371,9 @@ export class Room extends DurableObject<Env> {
         'lang' in content ? content.lang : null,
       )
       .one()
-    this.broadcast({ t: 'message', message: this.toMessage(row) })
+    const message = this.toMessage(row)
+    this.broadcast({ t: 'message', message })
+    if (message.kind !== 'note') this.ctx.waitUntil(this.notify(message))
   }
 
   private page(before = Number.MAX_SAFE_INTEGER): { messages: Message[]; more: boolean } {
@@ -466,6 +525,63 @@ export class Room extends DurableObject<Env> {
     for (const { id } of old) await this.dropFile(id)
   }
 
+  // ---- Notifications --------------------------------------------------------
+
+  private async addPush(request: Request, me: MemberRow): Promise<Response> {
+    const parsed = pushTarget.safeParse(await request.json().catch(() => null))
+    if (!parsed.success) return failure('bad-request', 400)
+    const { endpoint, p256dh, auth } = parsed.data
+    this.sql.exec(
+      'INSERT OR REPLACE INTO pushes (endpoint, member_id, p256dh, auth, site) VALUES (?, ?, ?, ?, ?)',
+      endpoint,
+      me.id,
+      p256dh,
+      auth,
+      new URL(request.url).origin,
+    )
+    return Response.json({ ok: true })
+  }
+
+  private async removePush(request: Request, me: MemberRow): Promise<Response> {
+    const { endpoint } = await request.json<{ endpoint: unknown }>()
+    this.sql.exec('DELETE FROM pushes WHERE endpoint = ? AND member_id = ?', String(endpoint), me.id)
+    return Response.json({ ok: true })
+  }
+
+  /** Reaches everyone who asked for it and does not have the room in front of them. */
+  private async notify(message: Message): Promise<void> {
+    const now = Date.now()
+    const looking = new Set(
+      this.ctx
+        .getWebSockets()
+        .filter((ws) => ws.readyState === WebSocket.OPEN && !(ws.deserializeAttachment() as Seat).away)
+        .map(memberOf),
+    )
+    const targets = this.sql
+      .exec<PushTarget & { member_id: number; site: string }>(
+        'SELECT endpoint, member_id, p256dh, auth, site FROM pushes WHERE member_id IS NOT ?',
+        message.memberId,
+      )
+      .toArray()
+      .filter((t) => !looking.has(t.member_id) && now - (this.pushedAt.get(t.member_id) ?? 0) >= PUSH_GAP_MS)
+      .slice(0, PUSH_MAX)
+    if (!targets.length || !this.info) return
+    for (const { member_id } of targets) this.pushedAt.set(member_id, now)
+
+    const { pin } = this.info
+    const body = message.kind === 'file' ? `Sent ${message.file.name}` : message.body
+    const short = body.length > 140 ? `${body.slice(0, 140)}…` : body
+    const notice = { title: `${message.name} in ${pin}`, body: short, url: `/r/${pin}`, tag: `room-${pin}` }
+    this.keys ??= await this.directory.pushKeys()
+    const keys = this.keys
+    await Promise.all(
+      targets.map(async (target) => {
+        const alive = await push(target, notice, keys, target.site).catch(() => true)
+        if (!alive && this.info) this.sql.exec('DELETE FROM pushes WHERE endpoint = ?', target.endpoint)
+      }),
+    )
+  }
+
   // ---- People ---------------------------------------------------------------
 
   private async addMember(net: string, owner: boolean): Promise<string> {
@@ -505,6 +621,7 @@ export class Room extends DurableObject<Env> {
   private removeMember(id: number): void {
     // Emptied rather than deleted: ids stay unique and the token stops working.
     this.sql.exec("UPDATE members SET token = '', net = '', seen = 0 WHERE id = ?", id)
+    this.sql.exec('DELETE FROM pushes WHERE member_id = ?', id)
     for (const ws of this.ctx.getWebSockets()) {
       if (memberOf(ws) !== id) continue
       send(ws, { t: 'removed' })
@@ -558,8 +675,11 @@ export class Room extends DurableObject<Env> {
   }
 }
 
+/** What a connection remembers about itself while the room sleeps. */
+type Seat = { member: number; since: number; away?: boolean }
+
 function memberOf(ws: WebSocket): number {
-  return (ws.deserializeAttachment() as { member: number }).member
+  return (ws.deserializeAttachment() as Seat).member
 }
 
 function send(ws: WebSocket, event: ServerEvent): void {

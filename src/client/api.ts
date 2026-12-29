@@ -45,6 +45,8 @@ function explain(code: ApiError['code'], retryAt?: number): string {
       return `Too many wrong tries.${wait}`
     case 'too-many-rooms':
       return `You have opened a lot of rooms.${wait}`
+    case 'too-many-reports':
+      return `You have sent a lot of reports.${wait}`
     case 'site-full':
       return 'Every room is taken right now. Try again in a few minutes.'
     case 'paused':

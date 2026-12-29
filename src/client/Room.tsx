@@ -4,7 +4,9 @@ import { BigNumber } from './BigNumber'
 import { Composer } from './Composer'
 import { bytes, count } from './format'
 import { MessageView } from './MessageView'
+import { quietRoom, useNotify } from './notify'
 import { dropPass, savePass } from './passes'
+import { ReportForm } from './ReportForm'
 import { SITE_NAME } from './site'
 import { ConfirmButton, CopyButton, Icon, Qr, ThemeButton } from './ui'
 import { type Ending, useRoom } from './useRoom'
@@ -12,7 +14,8 @@ import { useUploads } from './useUploads'
 
 const ENDINGS: Record<Ending, string> = {
   empty: 'That room was empty for 10 minutes and erased itself.',
-  gone: 'That room has closed and is erased.',
+  gone: 'That room has closed.',
+  kept: 'That room has closed.',
   owner: 'The host ended that room. Everything in it is erased.',
   admin: 'That room was closed by the site admin.',
   removed: 'You were removed from that room.',
@@ -87,7 +90,10 @@ export function Room({ pass, onLeave }: { pass: Joined; onLeave: (notice?: strin
             onLock={(locked) => send({ t: 'lock', locked })}
             onKick={(id) => send({ t: 'kick', id })}
             onEnd={() => send({ t: 'end' })}
-            onLeave={() => onLeave()}
+            onLeave={() => {
+              quietRoom(pass.id)
+              onLeave()
+            }}
           />
         )}
       </aside>
@@ -209,6 +215,7 @@ function SidePanel({ room, members, self, onRename, onLock, onKick, onEnd, onLea
         ) : (
           room.locked && <p>The room is locked. Nobody new can come in.</p>
         )}
+        <NotifySwitch path={`/rooms/${room.id}/push`} />
         <div className="exits">
           <button type="button" onClick={onLeave}>
             Leave
@@ -222,10 +229,28 @@ function SidePanel({ room, members, self, onRename, onLock, onKick, onEnd, onLea
         </div>
         <p className="fine">
           Erased 10 minutes after everyone leaves. The people who run {SITE_NAME} can read what is shared
-          here.
+          here.{' '}
+          <a href="/rules" target="_blank" rel="noopener">
+            Rules
+          </a>
         </p>
+        <ReportForm roomId={room.id} />
       </section>
     </>
+  )
+}
+
+function NotifySwitch({ path }: { path: string }) {
+  const { possible, on, turn, hint } = useNotify(path, true)
+  if (!possible) return hint && <p className="fine">{hint}</p>
+  return (
+    <label className="switch">
+      <input id="notify" type="checkbox" checked={on} onChange={(e) => turn(e.target.checked)} />
+      <span>
+        Notify me
+        <small role="status">{hint || 'When someone writes and you are elsewhere.'}</small>
+      </span>
+    </label>
   )
 }
 

@@ -5,6 +5,7 @@ import { Room } from './Room'
 import { navigate, watchPath } from './router'
 
 const Admin = lazy(() => import('./Admin'))
+const Rules = lazy(() => import('./Rules'))
 
 export function App() {
   const path = useSyncExternalStore(watchPath, () => location.pathname)
@@ -12,6 +13,13 @@ export function App() {
     return (
       <Suspense>
         <Admin />
+      </Suspense>
+    )
+  }
+  if (path === '/rules') {
+    return (
+      <Suspense>
+        <Rules />
       </Suspense>
     )
   }

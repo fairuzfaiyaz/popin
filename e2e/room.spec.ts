@@ -173,3 +173,97 @@ test('the owner comes back as the owner, by number or by invitation', async ({ p
     await expect(page.getByText('Guest 2')).toHaveCount(0)
   }
 })
+
+test('a report reaches the admin, and the rules are one tap away', async ({ browser, context, page }) => {
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Rules' }).click()
+  await expect(page.getByRole('heading', { name: /Short rules/ })).toBeVisible()
+  await shot(page, 'rules-pc')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await noSideways(page)
+  await shot(page, 'rules-phone')
+  await page.setViewportSize({ width: 1360, height: 850 })
+  await page.getByRole('link', { name: 'popin' }).click()
+
+  await page.getByRole('button', { name: 'Create a room' }).click()
+  await page.waitForURL(/\/r\/\d{4}$/)
+  const pin = page.url().slice(-4)
+  await say(page, 'Buy my miracle coins')
+  await page.getByRole('button', { name: 'Report this room' }).click()
+  await page.getByLabel('Spam, scam or malware').check()
+  await page.getByLabel(/Anything we should know/).fill('Selling fake coins')
+  await shot(page, 'report-pc')
+  await page.getByRole('button', { name: 'Send report' }).click()
+  await expect(page.getByText('An admin can now look at this room.')).toBeVisible()
+  await page.getByRole('button', { name: 'End room' }).click()
+  await page.getByRole('button', { name: 'Erase everything?' }).click()
+  await expect(page.getByText('That room has closed.')).toBeVisible()
+
+  const admin = await (await browser.newContext({ viewport: { width: 1360, height: 850 } })).newPage()
+  await admin.goto('/admin')
+  await admin.getByLabel('Password').fill('change-me-locally')
+  await admin.getByRole('button', { name: 'Sign in' }).click()
+  const report = admin.getByRole('listitem').filter({ hasText: 'Selling fake coins' })
+  await expect(report).toContainText(pin)
+  await report.getByRole('button', { name: 'Read room' }).click()
+  await expect(admin.getByText('Buy my miracle coins')).toBeVisible()
+  await shot(admin, 'admin-report')
+  await admin.setViewportSize({ width: 390, height: 844 })
+  await noSideways(admin)
+  await admin.getByRole('button', { name: 'Back' }).click()
+  await admin.emulateMedia({ colorScheme: 'dark' })
+  await shot(admin, 'admin-report-phone')
+  await report.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(admin.getByRole('button', { name: new RegExp(pin) })).toHaveCount(0)
+  await context.close()
+})
+
+test('notifications: turned on once, they show and open the room', async ({ context, page }) => {
+  await context.grantPermissions(['notifications'])
+  // The browser maker's own service is out of reach in tests, so only that part is played by a stand-in.
+  await page.addInitScript(() => {
+    const keys = { p256dh: `B${'A'.repeat(86)}`, auth: 'A'.repeat(22) }
+    const made = { endpoint: 'https://fcm.googleapis.com/fcm/send/test', unsubscribe: async () => true }
+    PushManager.prototype.subscribe = async () => ({ ...made, toJSON: () => ({ ...made, keys }) }) as never
+    PushManager.prototype.getSubscription = async () => made as never
+  })
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Create a room' }).click()
+  await page.waitForURL(/\/r\/\d{4}$/)
+  const saved = page.waitForResponse((r) => r.url().endsWith('/push') && r.request().method() === 'POST')
+  await page.getByLabel('Notify me').click()
+  expect((await saved).status()).toBe(200)
+
+  const shown = await page.evaluate(async () => {
+    const worker = await navigator.serviceWorker.ready
+    return worker.active?.scriptURL
+  })
+  expect(shown).toMatch(/\/sw\.js$/)
+  const cdp = await context.newCDPSession(page)
+  const registrationId = new Promise<string>((done) =>
+    cdp.on('ServiceWorker.workerRegistrationUpdated', ({ registrations }) => {
+      if (registrations[0]) done(registrations[0].registrationId)
+    }),
+  )
+  await cdp.send('ServiceWorker.enable')
+  await cdp.send('ServiceWorker.deliverPushMessage', {
+    origin: new URL(page.url()).origin,
+    registrationId: await registrationId,
+    data: JSON.stringify({ title: 'Rafi in 4821', body: 'Hello', url: '/r/4821', tag: 'room-4821' }),
+  })
+  await expect
+    .poll(() =>
+      page.evaluate(async () =>
+        (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => [
+          n.title,
+          n.body,
+          n.data,
+        ]),
+      ),
+    )
+    .toEqual([['Rafi in 4821', 'Hello', '/r/4821']])
+
+  const stopped = page.waitForResponse((r) => r.url().endsWith('/push') && r.request().method() === 'DELETE')
+  await page.getByRole('button', { name: 'Leave' }).click()
+  expect((await stopped).status()).toBe(200)
+})

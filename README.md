@@ -33,12 +33,18 @@ through a whole room. `npm run typecheck` and `npm run lint` do what they say.
 | `src/worker/room.ts`      | One Durable Object per room. Holds its people, messages and files, and erases itself.       |
 | `src/worker/directory.ts` | One Durable Object for the site: which number is which room, limits, blocks, admin sign-in. |
 | `src/worker/index.ts`     | The HTTP routes in front of both.                                                           |
+| `src/worker/push.ts`      | Encrypts, signs and sends notifications.                                                    |
 | `src/shared/protocol.ts`  | Limits and message shapes used by server and browser.                                       |
 | `src/client/`             | The React app.                                                                              |
 
 - **Files** are cut into 1.9 MB pieces and stored in the room's own database, so there is no storage
   bucket to pay for or clean up. Limits: 100 MB a file, 500 MB a room, 4 GB for the site.
 - **Leaving** is noticed when the connection closes, or within a few minutes if a phone loses signal.
+- **Reports.** Anyone in a room can report it. It still closes for them as usual, but it is kept for the
+  admin for 24 hours longer, or until the reports are dismissed. The `/rules` page says so.
+- **Notifications** use the Web Push standard directly, without a third-party service. The site makes its
+  own signing keys the first time they are needed. Only people who do not have the room in front of them
+  are notified, at most once every 15 seconds.
 - **The admin can read every room.** Messages are not end-to-end encrypted, and the site says so.
 
 ### Guessing a number

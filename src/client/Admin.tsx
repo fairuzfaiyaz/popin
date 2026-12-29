@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { type AdminOverview, LIMITS, type Transcript } from '../shared/protocol'
+import { type AdminOverview, LIMITS, REPORT_REASONS, type Transcript } from '../shared/protocol'
 import { ApiError, api } from './api'
 import { ago, bytes, count, time } from './format'
 import { MessageView } from './MessageView'
+import { useNotify } from './notify'
 import { follows } from './Room'
 import { SITE_NAME } from './site'
 import { ConfirmButton, ThemeButton } from './ui'
 
 const REFRESH_MS = 5000
+
+const since = (at: number) => (Date.now() - at < 60_000 ? 'just now' : `${ago(at)} ago`)
 
 /** Loads now and every few seconds, but only while someone is looking. */
 function usePolled<T>(path: string | null, onSignedOut: () => void) {
@@ -91,10 +94,12 @@ function SignIn({ onDone }: { onDone: () => void }) {
 function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
   const { data, problem, refresh } = usePolled<AdminOverview>('/admin/overview', onSignedOut)
   const [selected, setSelected] = useState<string | null>(null)
+  const alerts = useNotify('/admin/push', false)
   if (!data) return <main className="admin">{problem && <p>{problem}</p>}</main>
   const act = (path: string, method: string, body?: unknown) =>
     api(`/admin${path}`, { method, body }).then(refresh, refresh)
-  const people = data.rooms.reduce((n, room) => n + room.people, 0)
+  const open = data.rooms.filter((room) => !room.heldUntil)
+  const people = open.reduce((n, room) => n + room.people, 0)
   return (
     <main className={selected ? 'admin reading' : 'admin'}>
       <header>
@@ -108,6 +113,17 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
           />
           <span>Pause new rooms</span>
         </label>
+        {alerts.possible && (
+          <label className="switch" title={alerts.hint}>
+            <input
+              id="alerts"
+              type="checkbox"
+              checked={alerts.on}
+              onChange={(e) => alerts.turn(e.target.checked)}
+            />
+            <span>Notify me of reports</span>
+          </label>
+        )}
         <ThemeButton />
         <button
           type="button"
@@ -119,7 +135,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
       <dl className="figures">
         <div>
           <dt>Rooms open</dt>
-          <dd>{data.rooms.length}</dd>
+          <dd>{open.length}</dd>
         </div>
         <div>
           <dt>People online</dt>
@@ -138,6 +154,31 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
       </dl>
       <div className="split">
         <section className="list">
+          {data.reports.length > 0 && (
+            <>
+              <h2>Reports</h2>
+              <ul className="reports">
+                {data.reports.map((report) => (
+                  <li key={report.id}>
+                    <p>
+                      <b>{REPORT_REASONS[report.reason]}</b> in {report.pin}
+                      <small>{since(report.at)}</small>
+                    </p>
+                    {report.note && <p className="said">{report.note}</p>}
+                    <div>
+                      <button type="button" onClick={() => setSelected(report.roomId)}>
+                        Read room
+                      </button>
+                      <button type="button" onClick={() => act(`/reports/${report.id}`, 'DELETE')}>
+                        Dismiss
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <h2>Rooms</h2>
+            </>
+          )}
           {data.rooms.length === 0 && <p className="none">No rooms are open right now.</p>}
           <ul>
             {data.rooms.map((room) => (
@@ -149,10 +190,20 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                 >
                   <b className="number">{room.pin}</b>
                   <span>
-                    <b>{room.people ? count(room.people, 'person', 'people') : 'Empty'}</b>
+                    <b>
+                      {room.heldUntil
+                        ? 'Closed, kept for you'
+                        : room.people
+                          ? count(room.people, 'person', 'people')
+                          : 'Empty'}
+                    </b>
                     <small>
-                      {room.emptySince ? `for ${ago(room.emptySince)}` : `open ${ago(room.createdAt)}`} ·{' '}
-                      {count(room.messages, 'message')} · {bytes(room.bytes)}
+                      {room.heldUntil
+                        ? `erased in ${Math.max(1, Math.round((room.heldUntil - Date.now()) / 3_600_000))} h`
+                        : room.emptySince
+                          ? `for ${ago(room.emptySince)}`
+                          : `open ${ago(room.createdAt)}`}{' '}
+                      · {count(room.messages, 'message')} · {bytes(room.bytes)}
                     </small>
                   </span>
                 </button>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Joined, JoinRequest } from '../shared/protocol'
 import { api } from './api'
 import { BigNumber } from './BigNumber'
+import { InstallButton } from './install'
 import { dropPass, findPass, findPassByKey, savePass } from './passes'
 import { currentNotice, navigate } from './router'
 import { SITE_NAME } from './site'
@@ -118,7 +119,20 @@ export function Home({ pin: given = '', inviteKey }: { pin?: string; inviteKey?:
             {problem || 'Chat, code and files on any device. The room erases itself when everyone leaves.'}
           </p>
         </div>
-        <p className="fine">No account needed. Admins can read what is shared here.</p>
+        <p className="fine">
+          <span className="promise">No account needed. Admins can read what is shared here.</span>{' '}
+          <a
+            href="/rules"
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey) return
+              e.preventDefault()
+              navigate('/rules')
+            }}
+          >
+            Rules
+          </a>
+          <InstallButton />
+        </p>
       </footer>
     </main>
   )

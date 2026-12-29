@@ -14,9 +14,13 @@ export const LIMITS = {
   /** Few live rooms keeps a random 4-digit guess unlikely to land. */
   activeRooms: 300,
   pageSize: 60,
+  noteChars: 500,
 } as const
 
 export const EMPTY_ROOM_MS = 10 * 60_000
+
+/** How long a reported room is kept for the admin after it would have been erased. */
+export const HOLD_MS = 24 * 60 * 60_000
 
 export const HEARTBEAT = { ping: 'ping', pong: 'pong', everyMs: 30_000, staleMs: 150_000 } as const
 
@@ -38,7 +42,7 @@ export type Message = {
 
 export type RoomInfo = { id: string; pin: string; key: string; locked: boolean; createdAt: number }
 
-export type CloseReason = 'empty' | 'owner' | 'admin'
+export type CloseReason = 'empty' | 'owner' | 'admin' | 'kept'
 
 export type ServerEvent =
   | {
@@ -67,6 +71,8 @@ export type ClientEvent =
   | { t: 'lock'; locked: boolean }
   | { t: 'kick'; id: number }
   | { t: 'end' }
+  /** The page has gone out of sight, or come back. */
+  | { t: 'away'; away: boolean }
 
 export type JoinRequest = { pin: string } | { key: string }
 
@@ -77,6 +83,7 @@ export type ErrorCode =
   | 'full'
   | 'too-many-tries'
   | 'too-many-rooms'
+  | 'too-many-reports'
   | 'site-full'
   | 'paused'
   | 'blocked'
@@ -88,6 +95,19 @@ export type Failure = { error: ErrorCode; retryAt?: number }
 /** `key` is only filled in once the room itself has said it. */
 export type Joined = { id: string; pin: string; key?: string }
 
+export const REPORT_REASONS = {
+  illegal: 'Something illegal',
+  abuse: 'Threats or harassment',
+  spam: 'Spam, scam or malware',
+  other: 'Something else',
+} as const
+export type ReportReason = keyof typeof REPORT_REASONS
+export type ReportRequest = { reason: ReportReason; note: string }
+export type Report = ReportRequest & { id: number; roomId: string; pin: string; at: number }
+
+/** Where a browser wants its notifications sent. */
+export type PushTarget = { endpoint: string; p256dh: string; auth: string }
+
 export type AdminRoom = {
   id: string
   pin: string
@@ -96,6 +116,8 @@ export type AdminRoom = {
   messages: number
   bytes: number
   emptySince: number | null
+  /** Set once a reported room has closed and is only kept for the admin. */
+  heldUntil: number | null
 }
 export type AdminOverview = {
   paused: boolean
@@ -103,6 +125,7 @@ export type AdminOverview = {
   bytes: number
   wrongPins: number
   blocks: { net: string; until: number }[]
+  reports: Report[]
 }
 export type Transcript = {
   room: RoomInfo

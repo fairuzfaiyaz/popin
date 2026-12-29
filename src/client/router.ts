@@ -1,4 +1,4 @@
-/** Four pages need no routing library: the path is the state. */
+/** A handful of pages needs no routing library: the path is the state. */
 const listeners = new Set<() => void>()
 const tell = () => {
   for (const listener of listeners) listener()

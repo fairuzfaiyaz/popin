@@ -1,15 +1,27 @@
 import { evictDurableObject, reset, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test'
 import { exports } from 'cloudflare:workers'
-import { afterEach, describe, expect, it } from 'vitest'
-import { EMPTY_ROOM_MS, LIMITS, type ServerEvent, type Transcript } from '../src/shared/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  type AdminOverview,
+  EMPTY_ROOM_MS,
+  HOLD_MS,
+  LIMITS,
+  type ServerEvent,
+  type Transcript,
+} from '../src/shared/protocol'
+import { fromBase64Url } from '../src/worker/crypto'
 import type { Room } from '../src/worker/room'
+import { newBrowser, open } from './browser'
 
 const SITE = 'https://site.test'
-afterEach(() => reset())
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await reset()
+})
 
 type Person = { id: string; pin: string; cookie: string; ip: string }
 
-function call(
+async function call(
   path: string,
   init: {
     method?: string
@@ -20,7 +32,7 @@ function call(
   } = {},
 ) {
   const raw = init.body instanceof Uint8Array
-  return exports.default.fetch(
+  const response = await exports.default.fetch(
     new Request(SITE + path, {
       method: init.method ?? 'GET',
       headers: {
@@ -32,6 +44,8 @@ function call(
       body: raw ? (init.body as Uint8Array) : init.body === undefined ? undefined : JSON.stringify(init.body),
     }),
   )
+  // Read to the end: the test runtime cannot put a room to sleep while an answer from it is unread.
+  return response.body ? new Response(await response.arrayBuffer(), response) : response
 }
 
 async function entered(response: Response, ip: string): Promise<Person> {
@@ -290,10 +304,11 @@ describe('guessing', () => {
   })
 })
 
-describe('admin', () => {
-  const signIn = (password: string, ip = '1.1.1.1') =>
-    call('/api/admin/session', { method: 'POST', body: { password }, ip })
+const signIn = (password: string, ip = '1.1.1.1') =>
+  call('/api/admin/session', { method: 'POST', body: { password }, ip })
+const asAdmin = async () => (await signIn('correct horse')).headers.get('Set-Cookie')!.split(';')[0]!
 
+describe('admin', () => {
   it('is closed without the password, and stops guessing', async () => {
     expect((await call('/api/admin/overview')).status).toBe(401)
     for (let i = 0; i < 5; i++) expect((await signIn('nope')).status).toBe(401)
@@ -301,7 +316,7 @@ describe('admin', () => {
   })
 
   it('reads messages, blocks people and closes rooms', async () => {
-    const cookie = (await signIn('correct horse')).headers.get('Set-Cookie')!.split(';')[0]!
+    const cookie = await asAdmin()
     const owner = await create()
     const a = await connect(owner)
     const b = await connect(await join(owner.pin, '2.2.2.2'))
@@ -318,5 +333,200 @@ describe('admin', () => {
     await call(path, { method: 'DELETE', cookie })
     await a.see('closed', (e) => e.reason === 'admin')
     expect(await exports.Directory.getByName('main').overview()).toMatchObject({ rooms: [] })
+  })
+})
+
+const report = (person: Person, body: object = { reason: 'abuse', note: ' look ' }) =>
+  call(`/api/rooms/${person.id}/report`, { method: 'POST', cookie: person.cookie, ip: person.ip, body })
+const overview = async (cookie: string) =>
+  (await (await call('/api/admin/overview', { cookie })).json()) as AdminOverview
+
+describe('reports', () => {
+  it('takes one only from someone in the room, and not too many', async () => {
+    const owner = await create()
+    const other = await create('2.2.2.2')
+    expect((await report({ ...other, id: owner.id })).status).toBe(401)
+    expect(
+      (await call(`/api/rooms/${owner.id}/report`, { method: 'POST', body: { reason: 'abuse', note: '' } }))
+        .status,
+    ).toBe(401)
+    expect((await report(owner, { reason: 'boring', note: '' })).status).toBe(400)
+    for (let i = 0; i < 5; i++) expect((await report(owner)).status).toBe(200)
+    expect((await report(owner)).status).toBe(429)
+    const { reports } = await overview(await asAdmin())
+    expect(reports).toHaveLength(5)
+    expect(reports[0]).toMatchObject({ roomId: owner.id, pin: owner.pin, reason: 'abuse', note: 'look' })
+  })
+
+  it('keeps a reported room for the admin alone, then erases it', async () => {
+    const owner = await create()
+    const a = await connect(owner)
+    const guest = await join(owner.pin)
+    a.send({ t: 'text', body: 'evidence' })
+    await a.see('message', (e) => e.message.kind === 'text')
+    const file = await upload(owner, new Uint8Array([1, 2, 3]))
+    await report(guest)
+    a.send({ t: 'end' })
+    await a.see('closed', (e) => e.reason === 'kept')
+
+    // To everyone else it is gone, whichever way they try.
+    expect((await tryPin(owner.pin, '3.3.3.3')).status).toBe(404)
+    for (const path of ['', '/messages?before=99', `/files/${file.id}`])
+      expect((await call(`/api/rooms/${owner.id}${path}`, { cookie: owner.cookie })).status).toBe(404)
+    expect((await report(guest)).status).toBe(401)
+
+    const cookie = await asAdmin()
+    const [room] = (await overview(cookie)).rooms
+    expect(room!.heldUntil).toBeGreaterThan(Date.now() + HOLD_MS - 60_000)
+    const kept = `/api/admin/rooms/${owner.id}`
+    const { messages } = (await (await call(kept, { cookie })).json()) as Transcript
+    expect(messages.some((m) => m.kind === 'text' && m.body === 'evidence')).toBe(true)
+    const bytes = await (await call(`${kept}/files/${file.id}`, { cookie })).bytes()
+    expect([...bytes]).toEqual([1, 2, 3])
+
+    // The alarm does nothing early, survives sleep, and erases it when the day is over.
+    await evictDurableObject(stubOf(owner.id))
+    await runDurableObjectAlarm(stubOf(owner.id))
+    expect((await call(kept, { cookie })).status).toBe(200)
+    await runInDurableObject(stubOf(owner.id), (_, { storage }) =>
+      storage.kv.put('heldUntil', Date.now() - 1),
+    )
+    await evictDurableObject(stubOf(owner.id))
+    await runDurableObjectAlarm(stubOf(owner.id))
+    expect((await call(kept, { cookie })).status).toBe(404)
+    expect(await overview(cookie)).toMatchObject({ rooms: [], reports: [] })
+  })
+
+  it('lets go of a room once its reports are dismissed', async () => {
+    const cookie = await asAdmin()
+    const dismissAll = async () => {
+      for (const { id } of (await overview(cookie)).reports)
+        await call(`/api/admin/reports/${id}`, { method: 'DELETE', cookie })
+    }
+    // While it is open, it just goes back to being an ordinary room.
+    const owner = await create()
+    const a = await connect(owner)
+    await report(owner)
+    await dismissAll()
+    a.send({ t: 'end' })
+    await a.see('closed', (e) => e.reason === 'owner')
+    // Once closed, there is nothing left to wait for.
+    const second = await create()
+    const b = await connect(second)
+    await report(second)
+    b.send({ t: 'end' })
+    await b.see('closed', (e) => e.reason === 'kept')
+    await dismissAll()
+    expect((await overview(cookie)).rooms).toEqual([])
+  })
+})
+
+describe('notifications', () => {
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/abc'
+
+  async function listening(status = 201) {
+    const browser = await newBrowser()
+    const sent: { url: string; headers: Headers; body: Uint8Array }[] = []
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      sent.push({
+        url: String(input),
+        headers: new Headers(init!.headers),
+        body: init!.body as Uint8Array,
+      })
+      return new Response(null, { status })
+    })
+    const read = async (n: number) => JSON.parse(await open(browser, sent[n]!.body)) as Record<string, string>
+    return { sent, read, target: { endpoint, p256dh: browser.p256dh, auth: browser.auth } }
+  }
+  const subscribe = (person: Person, target: object) =>
+    call(`/api/rooms/${person.id}/push`, { method: 'POST', cookie: person.cookie, body: target })
+
+  it('reach people who look away, not those who are looking or who wrote it', async () => {
+    const { sent, read, target } = await listening()
+    const owner = await create()
+    const a = await connect(owner)
+    const guest = await join(owner.pin)
+    const b = await connect(guest)
+    expect((await subscribe(guest, target)).status).toBe(200)
+    a.send({ t: 'text', body: 'while looking' })
+    await b.see('message', (e) => e.message.kind === 'text')
+    expect(sent).toHaveLength(0)
+
+    b.send({ t: 'away', away: true })
+    b.send({ t: 'text', body: 'my own words' })
+    await b.see('message', (e) => e.message.kind === 'text' && e.message.body === 'my own words')
+    expect(sent).toHaveLength(0)
+    a.send({ t: 'text', body: 'x'.repeat(5000) })
+    await expect.poll(() => sent.length).toBe(1)
+    expect(await read(0)).toMatchObject({
+      title: `Guest 1 in ${owner.pin}`,
+      url: `/r/${owner.pin}`,
+      body: `${'x'.repeat(140)}…`,
+    })
+    // A busy room does not buzz for every line.
+    a.send({ t: 'text', body: 'again' })
+    await b.see('message', (e) => e.message.kind === 'text' && e.message.body === 'again')
+    expect(sent).toHaveLength(1)
+  })
+
+  it('are signed with the key browsers were given', async () => {
+    const { sent, target } = await listening()
+    const owner = await create()
+    const a = await connect(owner)
+    await subscribe(await join(owner.pin), target)
+    a.send({ t: 'text', body: 'hi' })
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0]!.url).toBe(endpoint)
+    const { key } = (await (await call('/api/push-key')).json()) as { key: string }
+    const [, jwt, k] = sent[0]!.headers.get('Authorization')!.match(/^vapid t=(\S+), k=(\S+)$/)!
+    expect(k).toBe(key)
+    const [head, claims, signature] = jwt!.split('.')
+    const aud = JSON.parse(new TextDecoder().decode(fromBase64Url(claims!)))
+    expect(aud).toMatchObject({ aud: 'https://fcm.googleapis.com', sub: SITE })
+    const curve = { name: 'ECDSA', namedCurve: 'P-256' }
+    const publicKey = await crypto.subtle.importKey('raw', fromBase64Url(key), curve, false, ['verify'])
+    expect(
+      await crypto.subtle.verify(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        publicKey,
+        fromBase64Url(signature!),
+        new TextEncoder().encode(`${head}.${claims}`),
+      ),
+    ).toBe(true)
+  })
+
+  it('stop when the browser is gone, the person is removed, or they ask', async () => {
+    const { sent, target } = await listening(410)
+    const owner = await create()
+    const a = await connect(owner)
+    const guest = await join(owner.pin)
+    const left = () =>
+      runInDurableObject(
+        stubOf(owner.id),
+        (_, { storage }) => storage.sql.exec('SELECT * FROM pushes').toArray().length,
+      )
+    await subscribe(guest, target)
+    a.send({ t: 'text', body: 'hi' })
+    await expect.poll(() => sent.length).toBe(1)
+    await expect.poll(left).toBe(0)
+
+    await subscribe(guest, target)
+    await call(`/api/rooms/${owner.id}/push`, { method: 'DELETE', cookie: guest.cookie, body: { endpoint } })
+    expect(await left()).toBe(0)
+    await subscribe(guest, target)
+    a.send({ t: 'kick', id: 2 })
+    await expect.poll(left).toBe(0)
+    expect((await subscribe(owner, { ...target, endpoint: 'https://evil.test/' })).status).toBe(400)
+  })
+
+  it('tell the admin about a report', async () => {
+    const { sent, read, target } = await listening()
+    expect((await call('/api/admin/push', { method: 'POST', body: target })).status).toBe(401)
+    const cookie = await asAdmin()
+    expect((await call('/api/admin/push', { method: 'POST', cookie, body: target })).status).toBe(200)
+    const owner = await create()
+    await report(owner)
+    await expect.poll(() => sent.length).toBe(1)
+    expect(await read(0)).toMatchObject({ title: `Room ${owner.pin} was reported`, url: '/admin' })
   })
 })

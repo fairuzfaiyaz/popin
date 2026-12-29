@@ -5,8 +5,13 @@ import {
   type Failure,
   type JoinRequest,
   LIMITS,
+  type PushTarget,
+  REPORT_REASONS,
+  type Report,
+  type ReportRequest,
 } from '../shared/protocol'
 import { networkOf, randomPin, randomToken, sameSecret, sha256 } from './crypto'
+import { newPushKeys, type PushKeys, push } from './push'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -20,8 +25,11 @@ const RULES = {
   pinDay: { max: 20, windowMs: DAY },
   create: { max: 10, windowMs: HOUR },
   admin: { max: 5, windowMs: 15 * MINUTE },
+  report: { max: 5, windowMs: HOUR },
 } as const
 type Rule = keyof typeof RULES
+
+const NOT_HELD = 'id NOT IN (SELECT room_id FROM held)'
 
 type Entry = { id: string; pin: string; key: string; net: string }
 
@@ -46,6 +54,14 @@ export class Directory extends DurableObject<Env> {
         id TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL
       ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS blocks (net TEXT PRIMARY KEY, until INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS held (room_id TEXT PRIMARY KEY, until INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, room_id TEXT NOT NULL, pin TEXT NOT NULL,
+        reason TEXT NOT NULL, note TEXT NOT NULL, at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS admin_pushes (
+        endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL
+      ) WITHOUT ROWID;
       CREATE TABLE IF NOT EXISTS sessions (hash TEXT PRIMARY KEY, until INTEGER NOT NULL) WITHOUT ROWID;
     `)
     this.salt = ctx.storage.kv.get<string>('salt') ?? randomToken()
@@ -81,7 +97,10 @@ export class Directory extends DurableObject<Env> {
     const net = await this.netId(ip)
     if (this.isBlocked(net)) return { error: 'blocked' }
     if ('key' in by) {
-      const [room] = this.sql.exec<{ id: string }>('SELECT id FROM rooms WHERE key = ?', by.key)
+      const [room] = this.sql.exec<{ id: string }>(
+        `SELECT id FROM rooms WHERE key = ? AND ${NOT_HELD}`,
+        by.key,
+      )
       return room ? { id: room.id, net } : { error: 'not-found' }
     }
 
@@ -89,7 +108,7 @@ export class Directory extends DurableObject<Env> {
     // could open their own room between guesses to win back attempts.
     const wait = this.waitFor('pinShort', net) || this.waitFor('pinDay', net)
     if (wait) return { error: 'too-many-tries', retryAt: wait }
-    const [room] = this.sql.exec<{ id: string }>('SELECT id FROM rooms WHERE pin = ?', by.pin)
+    const [room] = this.sql.exec<{ id: string }>(`SELECT id FROM rooms WHERE pin = ? AND ${NOT_HELD}`, by.pin)
     if (room) return { id: room.id, net }
     this.hit('pinShort', net)
     this.hit('pinDay', net)
@@ -124,6 +143,100 @@ export class Directory extends DurableObject<Env> {
 
   removeRoom(id: string): void {
     this.sql.exec('DELETE FROM rooms WHERE id = ?', id)
+    this.sql.exec('DELETE FROM held WHERE room_id = ?', id)
+    this.sql.exec('DELETE FROM reports WHERE room_id = ?', id)
+  }
+
+  // ---- Reports --------------------------------------------------------------
+
+  async report(
+    ip: string,
+    id: string,
+    { reason, note }: ReportRequest,
+    site: string,
+  ): Promise<Failure | null> {
+    const net = await this.netId(ip)
+    const wait = this.waitFor('report', net)
+    if (wait) return { error: 'too-many-reports', retryAt: wait }
+    const [room] = this.sql.exec<{ pin: string }>('SELECT pin FROM rooms WHERE id = ?', id)
+    if (!room) return { error: 'not-found' }
+    this.hit('report', net)
+    this.sql.exec(
+      'INSERT INTO reports (room_id, pin, reason, note, at) VALUES (?, ?, ?, ?, ?)',
+      id,
+      room.pin,
+      reason,
+      note.trim(),
+      Date.now(),
+    )
+    await this.scheduleSweep()
+    this.ctx.waitUntil(this.tellAdmins(room.pin, reason, site))
+    return null
+  }
+
+  /** Closed to everyone but the admin from here on. */
+  holdRoom(id: string, until: number): void {
+    this.sql.exec('INSERT OR REPLACE INTO held (room_id, until) VALUES (?, ?)', id, until)
+  }
+
+  /** Returns the room that has no reports left because of this, if any. */
+  dismissReport(report: number): string | null {
+    const [row] = this.sql.exec<{ room_id: string }>(
+      'DELETE FROM reports WHERE id = ? RETURNING room_id',
+      report,
+    )
+    if (!row) return null
+    const { left } = this.sql
+      .exec<{ left: number }>('SELECT COUNT(*) AS left FROM reports WHERE room_id = ?', row.room_id)
+      .one()
+    return left ? null : row.room_id
+  }
+
+  // ---- Notifications --------------------------------------------------------
+
+  async pushKeys(): Promise<PushKeys> {
+    const saved = this.ctx.storage.kv.get<PushKeys>('push-keys')
+    if (saved) return saved
+    const made = await newPushKeys()
+    // Someone else may have asked while these were being made: the first pair wins.
+    const first = this.ctx.storage.kv.get<PushKeys>('push-keys')
+    if (first) return first
+    this.ctx.storage.kv.put('push-keys', made)
+    return made
+  }
+
+  addAdminPush({ endpoint, p256dh, auth }: PushTarget): void {
+    this.sql.exec(
+      'INSERT OR REPLACE INTO admin_pushes (endpoint, p256dh, auth) VALUES (?, ?, ?)',
+      endpoint,
+      p256dh,
+      auth,
+    )
+    this.sql.exec(
+      'DELETE FROM admin_pushes WHERE endpoint NOT IN (SELECT endpoint FROM admin_pushes ORDER BY endpoint = ? DESC LIMIT 10)',
+      endpoint,
+    )
+  }
+
+  removeAdminPush(endpoint: string): void {
+    this.sql.exec('DELETE FROM admin_pushes WHERE endpoint = ?', endpoint)
+  }
+
+  private async tellAdmins(pin: string, reason: ReportRequest['reason'], site: string): Promise<void> {
+    const keys = await this.pushKeys()
+    const targets = this.sql.exec<PushTarget>('SELECT endpoint, p256dh, auth FROM admin_pushes').toArray()
+    const notice = {
+      title: `Room ${pin} was reported`,
+      body: REPORT_REASONS[reason],
+      url: '/admin',
+      tag: 'report',
+    }
+    await Promise.all(
+      targets.map(async (target) => {
+        const alive = await push(target, notice, keys, site).catch(() => true)
+        if (!alive) this.removeAdminPush(target.endpoint)
+      }),
+    )
   }
 
   async adminSignIn(ip: string, password: string): Promise<{ token: string; maxAge: number } | Failure> {
@@ -160,8 +273,9 @@ export class Directory extends DurableObject<Env> {
   overview(): AdminOverview {
     const rooms = this.sql
       .exec<AdminRoom>(
-        `SELECT id, pin, created_at AS createdAt, people, messages, bytes, empty_since AS emptySince
-         FROM rooms ORDER BY created_at DESC`,
+        `SELECT id, pin, created_at AS createdAt, people, messages, bytes, empty_since AS emptySince,
+           until AS heldUntil
+         FROM rooms LEFT JOIN held ON room_id = id ORDER BY created_at DESC`,
       )
       .toArray()
     const blocks = this.sql
@@ -180,6 +294,9 @@ export class Directory extends DurableObject<Env> {
       bytes: this.totalBytes(),
       wrongPins: wrong?.count ?? 0,
       blocks,
+      reports: this.sql
+        .exec<Report>('SELECT id, room_id AS roomId, pin, reason, note, at FROM reports ORDER BY at DESC')
+        .toArray(),
     }
   }
 

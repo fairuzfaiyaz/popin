@@ -103,6 +103,24 @@ small,
 .fine {
   color: var(--soft);
 }
+.fine a {
+  color: inherit;
+}
+/* A button that reads as part of a sentence. */
+.plain {
+  justify-self: start;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  text-decoration: underline;
+}
+.plain:hover:not(:disabled) {
+  background: none;
+}
 [hidden] {
   display: none !important;
 }
@@ -315,6 +333,19 @@ html:not([data-home]) .shell {
   line-height: 1.35;
   letter-spacing: -0.02em;
 }
+.home .fine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+.home .fine > * {
+  pointer-events: auto;
+}
+.home .plain {
+  min-height: 0;
+  padding: 0;
+  font-size: 14px;
+}
 .pin {
   position: absolute;
   inset: 100px 0 150px;
@@ -483,6 +514,46 @@ html:not([data-home]) .shell {
 .switch input:checked::before {
   translate: 18px;
   background: var(--bg);
+}
+
+.report {
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 22px;
+  background: var(--card);
+}
+.report fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.report legend {
+  margin-bottom: 6px;
+  padding: 0;
+  font-weight: 550;
+}
+.report label {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.report input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--ink);
+}
+.report textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--hover);
+  resize: none;
 }
 
 .chat {
@@ -852,6 +923,53 @@ select {
   pointer-events: none;
 }
 
+/* ---- Rules ---- */
+.rules {
+  max-width: 1180px;
+  margin: auto;
+  padding: 0 40px 96px;
+}
+.rules header {
+  display: flex;
+  align-items: center;
+  padding: 28px 0;
+}
+.rules .wordmark {
+  color: inherit;
+  text-decoration: none;
+}
+.rules .theme {
+  width: 52px;
+  min-height: 52px;
+  padding: 0;
+}
+.rules h1 {
+  max-width: 9em;
+  margin: 9vh 0 11vh;
+  font-size: clamp(50px, 9.5vw, 132px);
+  line-height: 0.92;
+  font-weight: 620;
+  letter-spacing: -0.065em;
+  text-wrap: balance;
+}
+.rules dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: 10px 40px;
+  padding: 28px 0 34px;
+  border-top: 1px solid var(--line);
+}
+.rules dt {
+  font-size: 28px;
+  line-height: 1.15;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+.rules dd {
+  max-width: 36em;
+  font-size: 18px;
+}
+
 /* ---- Admin ---- */
 .signin {
   min-height: 100%;
@@ -952,6 +1070,28 @@ select {
   padding: 24px 18px 6px;
   font-size: 15px;
 }
+.reports li {
+  display: grid;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 16px 18px;
+  border-radius: 20px;
+  background: var(--card);
+}
+.reports div {
+  display: flex;
+  gap: 8px;
+}
+.reports button {
+  min-height: 36px;
+  padding: 0 14px;
+  font-size: 14px;
+}
+.reports .said {
+  max-height: 7.5em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+}
 .blocks li {
   display: flex;
   align-items: center;
@@ -1007,6 +1147,15 @@ select {
 }
 
 @media (max-width: 860px) {
+  .rules {
+    padding: 0 20px 64px;
+  }
+  .rules header {
+    padding: 18px 0;
+  }
+  .rules dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .room {
     grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   }
@@ -1081,11 +1230,10 @@ select {
     gap: 8px;
     padding: 16px;
   }
-  .admin > header h1 {
-    width: 100%;
-  }
-  .admin > header .theme {
-    margin-left: auto;
+  .admin > header .switch {
+    order: 1;
+    margin-right: 12px;
+    font-size: 14px;
   }
   .figures {
     grid-template-columns: 1fr 1fr;
@@ -1149,7 +1297,7 @@ select {
     font-size: 18px;
   }
   .home .digits {
-    inset: 80px 0 190px;
+    inset: 80px 0 216px;
     font-size: min(80vw, 34vh, 34svh);
     max-width: calc(1.2em);
     margin: auto;
@@ -1189,7 +1337,7 @@ select {
     max-width: 70ch;
     font-size: 14px;
   }
-  .home .fine {
+  .home .promise {
     display: none;
   }
 }

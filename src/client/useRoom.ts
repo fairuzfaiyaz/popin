@@ -92,6 +92,12 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
       ended.current(why)
     }
 
+    const tellAway = () => {
+      const ws = socket.current
+      const event: ClientEvent = { t: 'away', away: document.hidden }
+      if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event))
+    }
+
     const connect = async () => {
       clearTimeout(retry)
       if (stopped || (socket.current && socket.current.readyState <= WebSocket.OPEN)) return
@@ -103,6 +109,7 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
         const event = JSON.parse(data) as ServerEvent
         if (event.t === 'welcome') {
           attempt = 0
+          if (document.hidden) tellAway()
           for (const late of unsent.current.splice(0)) ws.send(JSON.stringify(late))
         }
         if (event.t === 'closed') return stop(event.reason)
@@ -143,6 +150,7 @@ export function useRoom(pass: Joined, onEnd: (why: Ending) => void) {
     }, HEARTBEAT.everyMs)
     const quiet = setInterval(() => dispatch({ t: 'quiet' }), 2000)
     const wake = () => {
+      tellAway()
       if (document.visibilityState === 'visible') connect()
     }
     document.addEventListener('visibilitychange', wake)
